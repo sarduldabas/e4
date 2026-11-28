@@ -23,6 +23,11 @@ LAYOUTS: dict[str, dict] = {
     "table-text": {"slots": ["table", "bullets"], "use": "Table (up to 4-5 rows) with 2-3 bullets below."},
     "table-callout": {"slots": ["table", "callout"], "use": "Comparison table with the conclusion in a highlighted box."},
     "image-text": {"slots": ["image", "bullets"], "use": "A picture from the sources with bullets."},
+    "text-image": {"slots": ["bullets", "image"], "use": "Bullets left, a picture from the sources right."},
+    "image-narrow": {"slots": ["image", "bullets"], "use": "A portrait-format picture (narrow) with wide text beside it."},
+    "image-wide": {"slots": ["image", "bullets"], "use": "A wide picture across the slide with 2-3 short bullets below."},
+    "image-callout": {"slots": ["image", "callout"], "use": "A picture with the conclusion in a highlighted box."},
+    "image-full": {"slots": ["image"], "use": "One picture over the whole slide (large diagram or screenshot)."},
     "decision": {"slots": ["callout", "bullets", "bullets2"], "use": "Decision slide: the proposed resolution (callout), reasons (bullets), next steps (bullets2)."},
     "chart": {"slots": ["chart"], "use": "One large chart and nothing else."},
     "chart-callout": {"slots": ["chart", "callout"], "use": "Chart left, the conclusion in a highlighted box right."},
@@ -40,7 +45,7 @@ BLOCK_HELP = """Blocks (each has "slot" and "type"; the slot decides the type):
 - slot "bullets" / "bullets2", type "bullets": "items": [{"text": "...", "claim_ids": [...]}] (at most 6, each at most 22 words, one idea).
 - slot "table", type "table": "header": [...], "rows": [[...]], "highlight_row": index or null, "claim_ids": [...], "calc_ids": [...]. Cells hold values from the request only.
 - slot "callout", type "callout": "title": "short label", "text": "one or two sentences", "tone": "decision"|"info"|"warn"|"good", "claim_ids": [...].
-- slot "image", type "image": "asset_id": id of an offered image, "caption": "..." ."""
+- slot "image", type "image": "asset_id": id of an offered image, "caption": "...", optional "crop": {"x","y","w","h"} as fractions of the picture."""
 
 
 class Block(BaseModel):
@@ -57,6 +62,7 @@ class Block(BaseModel):
     tone: str | None = None
     asset_id: str | None = None
     caption: str = ""
+    crop: dict | None = None
     claim_ids: list[str] = Field(default_factory=list)
     calc_ids: list[str] = Field(default_factory=list)
 

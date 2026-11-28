@@ -202,6 +202,29 @@ def curate(ctx: Context, rid: str, base: dict, sections: list[dict]) -> int:
     return n
 
 
+def curate_new(ctx: Context, rid: str, base: dict, sections: list[dict], new_ids: set[str]) -> int:
+    """Material added after the first draft: the curator looks at the NEW pictures only. What it chose before, and what the author decided, stays as it is."""
+    with ctx.db.session() as s:
+        srcs = {x.id: x.title for x in s.query(Source).filter_by(report_id=rid).all()}
+        rows = [a for a in s.query(Asset).filter_by(report_id=rid).all() if a.id in new_ids and a.user_choice != "skip" and a.treatment != "discard" and not (a.kind == "image" and not a.key)]
+        room = {sec["key"]: max(0, 3 - s.query(Asset).filter_by(report_id=rid, section_key=sec["key"], chosen=True).count()) for sec in sections}
+        cand = [{"id": a.id, "kind": a.kind, "caption": a.caption, "context": (a.context or "")[:500], "source_label": srcs.get(a.source_id, ""), "width": a.width, "height": a.height,
+                 "role": a.role or "", "description": a.description or "", "legibility": a.legibility, "treatment": a.treatment or "", "origin": a.origin or "",
+                 "has_data": bool(a.chart), "section_hints": a.section_hints or []} for a in rows[:40]]
+    if not cand:
+        return 0
+    out = ctx.runner.run("asset-curator", {**base, "sections": sections, "candidates": cand, "max_per_section": 3}, report_id=rid)
+    n = 0
+    with ctx.db.session() as s:
+        for ch in out["chosen"]:
+            a = s.get(Asset, ch["asset_id"])
+            if a and a.id in new_ids and a.user_choice != "skip" and room.get(ch["section_key"], 0) > 0:
+                a.section_key, a.chosen, a.score, a.caption = ch["section_key"], True, ch["score"], ch["caption"] or a.caption
+                room[ch["section_key"]] -= 1
+                n += 1
+    return n
+
+
 def slide_assets(s, rid: str, section_key: str) -> list[Asset]:
     """The chosen assets of a section that a slide can show as they are (a chart that is redrawn natively is not pasted as a picture)."""
     out = []
@@ -219,9 +242,11 @@ def library(ctx: Context, rid: str) -> list[dict]:
     with ctx.db.session() as s:
         srcs = {x.id: x.title for x in s.query(Source).filter_by(report_id=rid).all()}
         used: dict[str, list[int]] = {}
-        for sl in s.query(Slide).filter_by(report_id=rid).all():
+        from .ctx import get_report
+        from .slides import ordered
+        for i, sl in enumerate(ordered(s, rid, get_report(s, rid).version_no)):  # the page number of the slide in the deck
             for aid in (sl.asset_ids or []):
-                used.setdefault(aid, []).append(sl.position + 1)
+                used.setdefault(aid, []).append(i + 1)
         rows = s.query(Asset).filter_by(report_id=rid).order_by(Asset.id).all()
         return [{"id": a.id, "kind": a.kind, "role": a.role, "caption": a.caption, "description": a.description, "treatment": a.treatment, "origin": a.origin, "rights": a.rights,
                  "width": a.width, "height": a.height, "section_key": a.section_key, "chosen": a.chosen, "user_choice": a.user_choice, "source": srcs.get(a.source_id, ""),
@@ -229,13 +254,33 @@ def library(ctx: Context, rid: str) -> list[dict]:
                  "legibility": a.legibility, "analysed": bool(a.analysed), "used_on": sorted(used.get(a.id, [])), "has_image": bool(a.key)} for a in rows]
 
 
-def patch(ctx: Context, rid: str, aid: str, data: dict) -> dict:
-    from .ctx import NotFound
+def default_section(a: Asset, sections: list[tuple[str, str, str]]) -> str | None:
+    """The section a picture the author said "use" for (without naming one) most likely belongs to: the analyst's hint, else the best word match, else the first."""
+    keys = {k for k, _, _ in sections}
+    for h in a.section_hints or []:
+        if h in keys:
+            return h
+    words = _words(f"{a.caption or ''} {a.description or ''} {a.context or ''}")
+    best, score = None, 0
+    for k, title, purpose in sections:
+        sc = len(words & _words(f"{title} {purpose}"))
+        if sc > score:
+            best, score = k, sc
+    return best or (sections[0][0] if sections else None)
 
+
+def patch(ctx: Context, rid: str, aid: str, data: dict) -> dict:
+    """The author's choice for one picture: use it (in a section), skip it, hand it back to the curator, or move it to another section. When a draft exists the slides
+    follow at once: the picture is placed (or taken off) and the answer says where."""
+    from . import pictures
+    from .ctx import NotFound, get_report, outline
+
+    old_key = new_key = None
     with ctx.db.session() as s:
         a = s.get(Asset, aid)
         if not a or a.report_id != rid:
             raise NotFound(aid)
+        old_key = a.section_key
         if "user_choice" in data:
             uc = data["user_choice"]
             if uc not in (None, "use", "skip"):
@@ -249,7 +294,20 @@ def patch(ctx: Context, rid: str, aid: str, data: dict) -> dict:
                     a.treatment = "use"
         if data.get("section_key") is not None:
             a.section_key = data["section_key"] or None
+        if a.user_choice == "use" and not a.section_key:
+            a.section_key = default_section(a, [(o.key, o.title, o.purpose or "") for o in outline(s, rid)])
+        if "user_choice" in data and a.user_choice is None:  # handed back to the curator: it decides again at the next run; until then the picture is not used
+            a.chosen, a.section_key = False, None
         if data.get("caption") is not None:
             a.caption = str(data["caption"])[:300]
+        new_key = a.section_key
         log_event(s, rid, "asset_changed", asset=aid, user_choice=a.user_choice, section=a.section_key)
-    return {"ok": True}
+        state = get_report(s, rid).state
+    out = {"ok": True, "section_key": new_key, "placed": [], "removed": [], "notes": []}
+    if state == "DECK_REVIEW":
+        try:
+            res = pictures.sync(ctx, rid, [k for k in {old_key, new_key} if k] or None)
+            out.update({k: res[k] for k in ("placed", "removed", "notes")})
+        except Exception as e:  # noqa: BLE001  the choice is saved; the slides can be fixed with the next click
+            out["notes"].append(f"{e.__class__.__name__}: {e}"[:240])
+    return out

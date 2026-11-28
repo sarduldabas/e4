@@ -20,12 +20,13 @@ from .source_screener import SourceScreener
 from .storyline_architect import StorylineArchitect
 from .template_analyst import TemplateAnalyst
 from .verifier import Verifier
+from .picture_placer import PicturePlacer
 from .web_researcher import WebResearcher
 from .web_search import WebSearch
 
 AGENT_CLASSES: list[type[BaseAgent]] = [
     Brief, TemplateAnalyst, DocumentReader, Interviewer, AnalysisPlanner, SourcePlanner, SourceScreener, WebSearch, WebResearcher, EvidenceExtractor,
-    AssetAnalyst, AssetCurator, SectionAnalyst, Verifier, RedTeam, StorylineArchitect, SlideWriter, SlideEditor, EditPlanner, FeedbackInterpreter,
+    AssetAnalyst, AssetCurator, SectionAnalyst, Verifier, RedTeam, StorylineArchitect, SlideWriter, SlideEditor, PicturePlacer, EditPlanner, FeedbackInterpreter,
 ]
 
 

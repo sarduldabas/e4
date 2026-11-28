@@ -409,20 +409,20 @@ class Deck:
         # images are put in by `place_image` once the bytes are known (the spec only names the asset)
         pass
 
-    def place_image(self, sl_index: int, slot: dict, data: bytes, caption: str):
-        from PIL import Image
+    def place_image(self, sl_index: int, slot: dict, data: bytes, caption: str, crop: dict | None = None):
+        from . import pictures
 
         sl = self.prs.slides[sl_index]
         cv = self.cv
         x, y, w, h = cv.box(slot)
-        with Image.open(io.BytesIO(data)) as im:
-            iw, ih = im.size
+        data, iw, ih = pictures.apply_crop(data, crop)
         room = h - int(32 * cv.sy) if caption else h
-        k = min(w / iw, room / ih)
-        pw, ph = int(iw * k), int(ih * k)
-        sl.shapes.add_picture(io.BytesIO(data), Emu(x + int((w - pw) / 2)), y, Emu(pw), Emu(ph))
+        pw, ph = pictures.fit(w, room, iw, ih)
+        pw, ph = int(pw), int(ph)
+        top = y + int((room - ph) / 2)  # centred in the slot, both ways
+        sl.shapes.add_picture(io.BytesIO(data), Emu(x + int((w - pw) / 2)), Emu(top), Emu(pw), Emu(ph))
         if caption:
-            tb = sl.shapes.add_textbox(x, Emu(y + ph + int(6 * cv.sy)), w, Emu(int(26 * cv.sy)))
+            tb = sl.shapes.add_textbox(x, Emu(top + ph + int(6 * cv.sy)), w, Emu(int(26 * cv.sy)))
             _run(_frame(tb).paragraphs[0], caption, size=11, color=self.c["muted"], font=self.font_b, cv=cv)
 
     def save(self) -> bytes:
@@ -439,5 +439,5 @@ def build_pptx(specs: list[dict], *, template: bytes | None = None, lang: str = 
         d.slide(spec)
         for b in spec["blocks"]:
             if b["type"] == "image" and images and b["asset_id"] in images:
-                d.place_image(len(d.prs.slides) - 1, L["layouts"][spec["layout"]]["slots"][b["slot"]], images[b["asset_id"]], b.get("caption", ""))
+                d.place_image(len(d.prs.slides) - 1, L["layouts"][spec["layout"]]["slots"][b["slot"]], images[b["asset_id"]], b.get("caption", ""), b.get("crop"))
     return d.save()

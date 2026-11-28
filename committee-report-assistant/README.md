@@ -24,6 +24,10 @@ Where the backend plugs in (search for these)
 - Section content and citations: `SECTIONS` and `SOURCES` in `data.js`.
 - Slide generation: `buildSlides` in `data.js`. PPTX export is mocked in `StageReport.jsx`.
 
+Live mode, draft stage (`src/live/`)
+- `LiveMaterial.jsx`: the Material drawer. "Pictures and charts" lists everything found (tabs Used / Not used / Not usable); choose a section and "Use": the system picks slide, layout and crop and shows where the picture went ("Show slide"); "Remove" takes it off again.
+- `LiveAddMaterial.jsx`: "Add material" (drawer tab and button next to Material): drop files, a link or a note, "Read the new material", see which sections it affects, tick the sections to update, "Update n sections"; "Undo" takes the whole step back.
+
 Branding
 - `VW_BRANDING.md` explains how to switch to the VW Group colours and fonts without touching anything else.
   Give Copilot the Group UI URL in the chat (see `VW_BRANDING.md`, section 6) or fill in section 1 yourself; the prompt is in section 6.

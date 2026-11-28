@@ -170,6 +170,34 @@ def rerun(rid: str, request: Request, body: RerunIn | None = None):
     return {"job_id": orch(request).rerun_research(rid, body.sections if body else None)}
 
 
+class MaterialReadIn(BaseModel):
+    links: list[str] = Field(default_factory=list, max_length=10)
+
+
+class MaterialApplyIn(BaseModel):
+    sections: list[str] = Field(min_length=1)
+
+
+@router.get("/material", summary="Material added after the first draft: files not read yet, and what each batch changes (per section) with its status")
+def material(rid: str, request: Request):
+    return orch(request).material(rid)
+
+
+@router.post("/material/read", status_code=202, summary="Read the new files and links (only those) and work out which sections they affect. The draft is not changed")
+def material_read(rid: str, request: Request, body: MaterialReadIn | None = None):
+    return {"job_id": orch(request).material_read(rid, body.links if body else None)}
+
+
+@router.post("/material/updates/{uid}/apply", status_code=202, summary="Write analysis and slides again for the chosen sections only, with the new evidence (undo: POST /deck/ask/undo)")
+def material_apply(rid: str, uid: str, body: MaterialApplyIn, request: Request):
+    return {"job_id": orch(request).material_apply(rid, uid, body.sections)}
+
+
+@router.post("/material/updates/{uid}/dismiss", summary="Leave the draft as it is; the new material stays in the library")
+def material_dismiss(rid: str, uid: str, request: Request):
+    return orch(request).material_dismiss(rid, uid)
+
+
 @router.get("/jobs/{job_id}")
 def job(rid: str, job_id: str, request: Request):
     return orch(request).job(rid, job_id)

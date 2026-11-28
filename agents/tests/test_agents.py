@@ -37,9 +37,9 @@ class Scripted:
 
 def test_registry_has_the_pipeline_agents_with_unique_ids():
     reg = build_registry()
-    assert len(reg) == 20 and set(reg) == {"analysis-planner",
+    assert len(reg) == 21 and set(reg) == {"analysis-planner",
         "brief", "template-analyst", "interviewer", "source-planner", "source-screener", "web-researcher", "evidence-extractor",
-        "asset-curator", "section-analyst", "verifier", "red-team", "slide-writer", "feedback-interpreter", "document-reader", "web-search", "storyline-architect", "slide-editor", "asset-analyst", "edit-planner"}
+        "asset-curator", "section-analyst", "verifier", "red-team", "slide-writer", "feedback-interpreter", "document-reader", "web-search", "storyline-architect", "slide-editor", "asset-analyst", "edit-planner", "picture-placer"}
     for a in reg.values():
         assert "JSON Schema" in a.system_prompt() and a.id in a.info()["endpoint"]
 
@@ -193,7 +193,7 @@ def test_http_envelope_and_validation():
     client = TestClient(create_app(Settings(agent_mode="rules")))
     agents = client.get("/v1/agents").json()
     assert {a["id"] for a in agents if a["status"] == "available"} >= {"brief", "verifier", "red-team", "feedback-interpreter"}
-    assert len(agents) == 20 and sum(a["id"] == "brief" for a in agents) == 1
+    assert len(agents) == 21 and sum(a["id"] == "brief" for a in agents) == 1
     r = client.post("/v1/agents/template-analyst/run", json={"lang": "en", "topic": "x"})
     body = r.json()
     assert r.status_code == 200 and body["mode"] == "rules" and len(body["output"]["sections"]) == 6
@@ -574,3 +574,57 @@ def test_a_model_that_uses_a_picture_twice_or_an_unknown_picture_gets_it_only_on
                                                                                   {"slot": "bullets", "type": "bullets", "items": [{"text": "Das Werk ist bereit.", "claim_ids": ["k1"]}]}]}
     out = AgentRunner(Scripted({"slides": [sl("a1"), sl("a1"), sl("zzz")]})).run(SlideWriter(), SlideWriterInput(section=sec)).output
     assert sum(1 for s in out.slides for b in s.blocks if b.type == "image") == 1
+
+
+# ------------------------------------------------------------------------------------------------ picture placer
+def _placer_in(**kw):
+    from app.agents.picture_placer import PlacerInput
+    base = {"lang": "de", "topic": "Zweiter Lieferant", "section_key": "options", "section_title": "Optionen und Kosten", "headline": "Option A ist günstiger",
+            "slides": [{"id": "s1", "index": 3, "title": "Kosten der Optionen im Vergleich", "layout": "bullets", "bullets": 3},
+                       {"id": "s2", "index": 4, "title": "Risiken", "layout": "bullets", "bullets": 4}],
+            "claims": [{"id": "c1", "text": "Option A kostet 12 Mio € über fünf Jahre."}, {"id": "c2", "text": "Option B kostet 14 Mio €."}, {"id": "c3", "text": "Das Werk Zwickau liefert ab 2028."}],
+            "pictures": [{"asset_id": "a1", "caption": "Kostenvergleich der Optionen", "description": "Balkendiagramm Kosten Option A und B", "role": "diagram", "width": 900, "height": 500, "aspect": 1.8,
+                          "suggested_crop": {"x": 0.05, "y": 0.04, "w": 0.9, "h": 0.9},
+                          "options": [{"option": "o1", "action": "beside_text", "slide_id": "s1", "layout": "image-text", "side": "left"},
+                                      {"option": "o2", "action": "beside_text", "slide_id": "s2", "layout": "image-text", "side": "left"},
+                                      {"option": "o3", "action": "new_slide", "after_slide_id": "s2", "layout": "image-full", "side": "full"}]}]}
+    base.update(kw)
+    return PlacerInput.model_validate(base)
+
+
+def test_placer_rules_put_the_picture_next_to_the_slide_it_belongs_to_with_the_margin_crop():
+    from app.agents.picture_placer import PicturePlacer
+    out = PicturePlacer().rules(_placer_in())
+    pl = out.placements[0]
+    assert pl.option == "o1" and pl.crop and pl.crop.w == 0.9 and pl.caption
+
+
+def test_placer_rules_give_a_wide_picture_or_an_unrelated_one_a_slide_of_its_own_with_claims():
+    from app.agents.picture_placer import PicturePlacer
+    inp = _placer_in()
+    inp.pictures[0].caption, inp.pictures[0].description, inp.pictures[0].aspect = "Luftbild des Werks Zwickau", "Foto des Werks", 1.5
+    inp.slides[0].title = "Termine"
+    pl = PicturePlacer().rules(inp).placements[0]
+    assert pl.option == "o3" and pl.title and pl.claim_ids == ["c3"]
+
+
+def test_placer_clean_drops_unknown_options_claims_and_bad_crops_and_still_places_every_picture():
+    from app.agents.picture_placer import PicturePlacer, PlacerOutput, Placement
+    inp = _placer_in()
+    bad = PlacerOutput(placements=[Placement(asset_id="a1", option="o9", claim_ids=["zzz"]), Placement(asset_id="nope", option="o1")])
+    out = PicturePlacer().clean(inp, bad)
+    assert [p.asset_id for p in out.placements] == ["a1"] and out.placements[0].option in ("o1", "o2", "o3")
+    odd = PlacerOutput(placements=[Placement(asset_id="a1", option="o3", crop={"x": 0.8, "y": 0, "w": 0.5, "h": 1}, claim_ids=["c1", "zzz", "c2"], title="x" * 400)])
+    fixed = PicturePlacer().clean(inp, odd).placements[0]
+    assert fixed.crop is None and fixed.claim_ids == ["c1", "c2"] and len(fixed.title) <= 120
+
+
+def test_placer_on_the_model_uses_its_choice_and_sends_the_picture_as_an_image():
+    from app.agents.picture_placer import PicturePlacer
+    inp = _placer_in()
+    inp.pictures[0].image = "data:image/jpeg;base64,AAAA"
+    ag = PicturePlacer()
+    assert ag.images(inp) == ["data:image/jpeg;base64,AAAA"] and "AAAA" not in ag.user_message(inp)
+    llm = Scripted({"placements": [{"asset_id": "a1", "option": "o2", "crop": {"x": 0.1, "y": 0.1, "w": 0.8, "h": 0.8}, "caption": "Kosten A und B", "reason": "passt zu den Risiken"}]})
+    res = AgentRunner(llm).run(ag, inp)
+    assert res.mode == "llm" and res.output.placements[0].option == "o2" and res.output.placements[0].crop.w == 0.8

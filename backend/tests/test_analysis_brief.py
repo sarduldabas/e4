@@ -116,3 +116,85 @@ def test_questions_without_an_answer_are_told_to_the_author_once():
     pts = depth.open_points_from("de", draft, SEC)
     assert len(pts) == 1 and pts[0].startswith("Offen: Was kostet jede Option?") and "nur Option A" in pts[0]
     assert depth.comparable([]) is False and depth.comparable(EV) is True
+
+
+# ------------------------------------------------------------------------------------------------ the author's choice of pictures
+def _framed_picture_doc() -> bytes:
+    d = Document()
+    d.add_heading("Kostenvergleich", 1)
+    d.add_paragraph("Abbildung: Kostenvergleich der Optionen im Werk Zwickau.")
+    im = Image.new("RGB", (1000, 600), (255, 255, 255))
+    for x in range(200, 800):  # a figure in the middle, white margins around it
+        for y in range(150, 450):
+            im.putpixel((x, y), (20 + (x % 90), 90, 160 - (y % 70)))
+    b = io.BytesIO()
+    im.save(b, "PNG")
+    d.add_picture(io.BytesIO(b.getvalue()))
+    d.add_paragraph("Option A kostet 12 Mio € und Option B kostet 14 Mio € über fünf Jahre.")
+    out = io.BytesIO()
+    d.save(out)
+    return out.getvalue()
+
+
+def _images(c, base):
+    return [a for a in c.get(f"{base}/assets").json() if a["kind"] == "image" and a["has_image"] and a["treatment"] != "discard"]
+
+
+def _image_blocks(c, base):
+    d = c.get(f"{base}/deck").json()
+    return [(i, s, b) for i, s in enumerate(d["slides"], 1) for b in (s["spec"] or {}).get("blocks", []) if b.get("type") == "image"]
+
+
+def test_use_places_the_picture_on_a_slide_of_its_section_with_a_crop_and_skip_takes_it_away_again(case):
+    c, rid, base = case
+    assert c.post(f"{base}/files", files={"file": ("Kosten.docx", _framed_picture_doc())}, data={"role": "source"}).status_code == 201
+    research(c, base)
+    pic = _images(c, base)[0]
+    c.patch(f"{base}/assets/{pic['id']}", json={"user_choice": "skip"})  # start from a deck without the picture
+    assert not [b for _, _, b in _image_blocks(c, base) if b["asset_id"] == pic["id"]]
+    slides_before = len(c.get(f"{base}/deck").json()["slides"])
+
+    r = c.patch(f"{base}/assets/{pic['id']}", json={"user_choice": "use"}).json()  # no section named: the system picks one
+    assert r["section_key"] and len(r["placed"]) == 1 and not r["notes"]
+    mine = [(i, s, b) for i, s, b in _image_blocks(c, base) if b["asset_id"] == pic["id"]]
+    assert len(mine) == 1
+    i, slide, block = mine[0]
+    assert slide["section_key"] == r["section_key"] and slide["spec"]["layout"] in ("image-text", "text-image", "image-narrow", "image-wide", "image-full", "image-callout")
+    assert block["crop"] and block["crop"]["w"] < 0.9 and block["caption"]  # the white margins are cut away
+    assert c.get(f"{base}/assets").json() and next(a for a in c.get(f"{base}/assets").json() if a["id"] == pic["id"])["used_on"] == [i]
+    assert c.get(f"{base}/deck/download").status_code == 200  # the PowerPoint file builds with the crop
+
+    r = c.patch(f"{base}/assets/{pic['id']}", json={"user_choice": "skip"}).json()
+    assert len(r["removed"]) == 1 and not [b for _, _, b in _image_blocks(c, base) if b["asset_id"] == pic["id"]]
+    assert len(c.get(f"{base}/deck").json()["slides"]) == slides_before  # the slide made for it, or the layout change, is gone again
+
+
+def test_the_author_can_move_a_picture_to_another_section(case):
+    c, rid, base = case
+    assert c.post(f"{base}/files", files={"file": ("Kosten.docx", _framed_picture_doc())}, data={"role": "source"}).status_code == 201
+    research(c, base)
+    pic = _images(c, base)[0]
+    keys = [s["key"] for s in c.get(f"{base}/outline").json() if s["included"]]
+    c.patch(f"{base}/assets/{pic['id']}", json={"user_choice": "use", "section_key": keys[0]})
+    first = [s["section_key"] for _, s, b in _image_blocks(c, base) if b["asset_id"] == pic["id"]]
+    assert first == [keys[0]]
+    r = c.patch(f"{base}/assets/{pic['id']}", json={"section_key": keys[1]}).json()
+    now = [s["section_key"] for _, s, b in _image_blocks(c, base) if b["asset_id"] == pic["id"]]
+    assert now == [keys[1]] and r["placed"] and r["removed"]
+
+
+def test_a_choice_made_before_the_draft_exists_is_used_when_the_slides_are_written(case):
+    c, rid, base = case
+    assert c.post(f"{base}/files", files={"file": ("Kosten.docx", _framed_picture_doc())}, data={"role": "source"}).status_code == 201
+    research(c, base)
+    pic = _images(c, base)[0]
+    c.patch(f"{base}/assets/{pic['id']}", json={"user_choice": "use"})
+    keys = [s["key"] for s in c.get(f"{base}/outline").json() if s["included"]]
+    key = next(a for a in c.get(f"{base}/assets").json() if a["id"] == pic["id"])["section_key"]
+    assert c.post(f"{base}/research/rerun", json={"sections": [key]}).status_code in (200, 202)
+    import time
+    for _ in range(60):
+        time.sleep(0.5)
+        if next(a for a in c.get(f"{base}/assets").json() if a["id"] == pic["id"])["used_on"]:
+            break
+    assert [b for _, _, b in _image_blocks(c, base) if b["asset_id"] == pic["id"]]  # still on a slide after the section was written again

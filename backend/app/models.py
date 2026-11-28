@@ -58,6 +58,7 @@ class Report(Base):
     outline_notes: Mapped[str | None] = mapped_column(Text, nullable=True)  # the author's extra instructions for the structure of the report
     analysis_brief: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # what the report must prove: case, core question, options, story, per-section questions / analyses / visual
     outline_info: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # how the template / previous report was read: reading, dropped parts, open points
+    material_updates: Mapped[list | None] = mapped_column(JSON, nullable=True)  # material added after the first draft: what was read, what it changes, what was applied (services/update.py)
     deck_style: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # colours, fonts and footer the author changed for the whole deck (core/slides/style.py)
     parent_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
     edited_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
@@ -267,6 +268,7 @@ class Slide(Base):
     spec: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # the slide as shown AND exported: layout, title, blocks (see core/slides)
     history: Mapped[list | None] = mapped_column(JSON, nullable=True)  # earlier specs of this slide, newest last (undo)
     kind: Mapped[str] = mapped_column(String(12), default="content")  # title | summary | content | decision | sources | changes
+    meta: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # how a picture got here: {"picture": "new" | "beside", "asset": id} (services/pictures.py)
 
 
 class Deck(Base):

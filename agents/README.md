@@ -10,7 +10,7 @@ pytest        # after: pip install -r requirements-dev.txt
 
 ## Endpoints
 - `GET /health`, `GET /health/llm` (calls the model once: checks endpoint, deployment and credentials)
-- `GET /v1/agents`: the 20 agents and the mode each runs in
+- `GET /v1/agents`: the 21 agents and the mode each runs in
 - `POST /v1/agents/{id}/run`: JSON in, JSON out, the same envelope for every pipeline agent: `{agent, version, mode, model, note, usage, duration_ms, output}`
 - `GET /v1/agents/{id}/schema`: input and output JSON Schema of an agent
 - `POST /v1/brief/assess`: the Brief agent (front end, via the backend)
@@ -35,6 +35,7 @@ pytest        # after: pip install -r requirements-dev.txt
 | `red-team` | strong | sceptical reading of the whole draft: hard questions, gaps, inconsistencies |
 | `storyline-architect` | strong | the story of the deck: key message per section, order, which slides carry which numbers |
 | `slide-writer` | strong | one slide spec per slide: layout, KPIs, chart, table, callout, bullets tied to claims, notes |
+| `picture-placer` | vision | places a picture the author chose: looks at it and at the section's slides and picks one of the feasible options (beside the text of a slide, or a slide of its own), the crop, the caption, the title and the claims that go with it. Code builds the options and applies the choice; the model never rewrites text, so numbers stay safe |
 | `slide-editor` | strong | carries out a reviewer's comment on one slide; says what it changed and what it could not do |
 | `edit-planner` | standard | any Ask AI request (slide, section or whole deck) -> operations: edit slides, add/delete/move slides, change looks (colours, fonts, footer), research again |
 | `feedback-interpreter` | standard | older: free-text change request -> structured changes with the re-run point (no longer used by Ask AI) |

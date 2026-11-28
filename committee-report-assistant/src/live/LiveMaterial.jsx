@@ -1,6 +1,6 @@
 // What the draft is made from: the progress screen while the research runs, and the material behind the slides (sources, pictures and charts, research plan).
 import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, BarChart3, Check, CircleDashed, ExternalLink, FileText, Globe, ImageIcon, Loader2, RefreshCw, Search, UserRound } from 'lucide-react';
+import { AlertTriangle, BarChart3, Check, CircleDashed, ExternalLink, FileText, Globe, ImageIcon, Loader2, Search, UserRound, X } from 'lucide-react';
 import { t } from '../i18n.js';
 import { api } from './client.js';
 import { Empty, nf, Spin, useAction } from './kit.jsx';
@@ -132,13 +132,23 @@ export function ResearchPlan({ rid, live }) {
 // ------------------------------------------------------------------------------------------ image library
 const ROLE_LABEL = { chart: 'Chart', diagram: 'Diagram', photo: 'Photo', screenshot: 'Screenshot', table_image: 'Table', scan: 'Scan', logo: 'Logo', decorative: 'Decoration', other: 'Picture' };
 
-function AssetCard({ a, rid, sections, reload, toast, onTouch }) {
+function AssetCard({ a, rid, sections, reload, toast, onChanged, onShow }) {
   const [busy, run] = useAction(toast);
-  const set = (body) => run('p', async () => { await api.patchAsset(rid, a.id, body); onTouch?.(body.section_key || a.section_key); await reload(); });
-  const on = a.chosen;
+  const [note, setNote] = useState(null);
+  const send = (body) => run('p', async () => {
+    const r = await api.patchAsset(rid, a.id, body);
+    setNote(r.placed?.[0] ? { slide: r.placed[0].slide_id, text: t('Placed on a slide: {s}', { s: r.placed[0].title }), why: r.placed[0].reason }
+      : r.removed?.length ? { text: t('Taken off the slides.') } : r.notes?.length ? { warn: true, text: r.notes[0] } : null);
+    await reload();
+    await onChanged?.();
+  });
+  const skipped = a.user_choice === 'skip';
+  const used = a.chosen && !skipped;
+  const onSlide = a.used_on?.length > 0;
   const treatment = a.treatment === 'redraw' && a.has_data ? t('redrawn as native chart') : a.treatment === 'discard' ? t('not usable') : '';
+  const sel = a.section_key || '';
   return (
-    <li className={`lv-asset${on ? ' on' : ''}${a.user_choice === 'skip' ? ' skip' : ''}`}>
+    <li className={`lv-asset${used ? ' on' : ''}${skipped ? ' skip' : ''}`}>
       <div className="lv-asset-pic">
         {a.has_image ? <img src={api.assetUrl(rid, a.id)} alt={a.caption || ''} loading="lazy" />
           : a.chart ? <div className="lv-asset-chart"><BarChart3 size={22} /><table><tbody>{a.chart.labels.slice(0, 5).map((l, i) => <tr key={i}><td>{l}</td><td>{a.chart.series.map((s) => s.values[i]).filter((v) => v != null).map((v) => nf(v)).join(' / ')}</td></tr>)}</tbody></table></div>
@@ -149,44 +159,48 @@ function AssetCard({ a, rid, sections, reload, toast, onTouch }) {
           {a.origin === 'crop' && <span className="pill info">{t('cut out')}</span>}
           {a.origin === 'web' && <span className="pill warn" title={a.rights || ''}>{t('web · check rights')}</span>}
           {treatment && <span className="pill info">{treatment}</span>}
-          {a.used_on?.length > 0 && <span className="pill good">{t('on slide {n}', { n: a.used_on.join(', ') })}</span>}</div>
+          {onSlide ? <span className="pill good">{t('on slide {n}', { n: a.used_on.join(', ') })}</span> : used && a.kind === 'image' ? <span className="pill warn">{t('proposed, not on a slide yet')}</span> : null}</div>
         <strong className="lv-asset-cap">{a.caption || a.description || '—'}</strong>
         {a.description && a.description !== a.caption && <p className="muted small">{a.description}</p>}
         <div className="muted small">{[a.source, a.locator].filter(Boolean).join(' · ')}</div>
+        {note && <div className={`lv-asset-note${note.warn ? ' warn' : ''}`}>{note.text}{note.slide && onShow && <button className="textlink small" onClick={() => onShow(note.slide)}>{t('Show slide')}</button>}{note.why && <span className="muted small">{note.why}</span>}</div>}
         <div className="lv-asset-act">
-          <select className="lv-in" value={a.section_key || ''} onChange={(e) => set({ section_key: e.target.value, user_choice: 'use' })} aria-label={t('Section')}>
-            <option value="">{t('No section')}</option>{sections.map((s) => <option key={s.key} value={s.key}>{s.title}</option>)}</select>
-          {a.user_choice === 'skip' ? <button className="btn sm" disabled={!!busy} onClick={() => set({ user_choice: null })}>{t('Undo')}</button>
-            : <><button className={`btn sm${a.user_choice === 'use' ? ' primary' : ''}`} disabled={!!busy} onClick={() => set({ user_choice: a.user_choice === 'use' ? null : 'use' })}>{a.user_choice === 'use' ? <Check size={13} /> : null} {t('Use')}</button>
-              <button className="btn quiet sm" disabled={!!busy} onClick={() => set({ user_choice: 'skip' })}>{t('Skip')}</button></>}
+          <select className="lv-in" value={sel} disabled={!!busy || a.kind === 'table'} onChange={(e) => (used ? send({ section_key: e.target.value, user_choice: 'use' }) : e.target.value && send({ section_key: e.target.value, user_choice: 'use' }))} aria-label={t('Section')}>
+            <option value="">{used ? t('No section') : t('Use in section …')}</option>{sections.map((s) => <option key={s.key} value={s.key}>{s.title}</option>)}</select>
+          {skipped ? <button className="btn sm" disabled={!!busy} onClick={() => send({ user_choice: null })}>{t('Undo')}</button>
+            : <>{!(used && a.user_choice === 'use' && onSlide) && <button className={`btn sm${used ? '' : ' primary'}`} disabled={!!busy} onClick={() => send({ user_choice: 'use', ...(sel ? { section_key: sel } : {}) })}>{busy ? <Spin size={13} /> : <Check size={13} />} {used ? t('Place on slide') : t('Use')}</button>}
+              {(used || onSlide) ? <button className="btn quiet sm" disabled={!!busy} onClick={() => send({ user_choice: 'skip' })}><X size={13} /> {t('Remove')}</button>
+                : <button className="btn quiet sm" disabled={!!busy} onClick={() => send({ user_choice: 'skip' })}>{t('Skip')}</button>}</>}
         </div>
+        {busy && <span className="muted small"><Spin size={12} /> {t('Choosing the slide, layout and crop …')}</span>}
       </div>
     </li>
   );
 }
 
-export function ImageLibrary({ rid, sections, toast, onApply }) {
+export function ImageLibrary({ rid, sections, toast, onChanged, onShow }) {
   const [rows, setRows] = useState(null);
-  const [all, setAll] = useState(false);
-  const [touched, setTouched] = useState([]);
-  const [busy, run] = useAction(toast);
+  const [tab, setTab] = useState(null);
   const load = useCallback(() => api.assets(rid).then(setRows).catch(() => setRows([])), [rid]);
   useEffect(() => { load(); }, [load]);
   if (!rows) return <p className="muted"><Spin /></p>;
-  const shown = rows.filter((a) => all || a.treatment !== 'discard' || a.user_choice === 'use');
   if (!rows.length) return <Empty icon={<ImageIcon size={22} />} title={t('No pictures, charts or tables found')}>{t('Pictures are cut out of PDFs, Word and PowerPoint files, e-mails and web pages; charts are read and redrawn.')}</Empty>;
-  const chosen = rows.filter((a) => a.chosen).length;
-  const touch = (key) => key && setTouched((x) => (x.includes(key) ? x : [...x, key]));
-  const title = (k) => sections.find((s) => s.key === k)?.title || k;
+  const isUsed = (a) => a.chosen && a.user_choice !== 'skip';
+  const groups = {
+    used: rows.filter(isUsed),
+    not: rows.filter((a) => !isUsed(a) && (a.treatment !== 'discard' || a.user_choice === 'skip')),
+    bad: rows.filter((a) => !isUsed(a) && a.treatment === 'discard' && a.user_choice !== 'skip'),
+  };
+  const cur = tab || (groups.used.length ? 'used' : 'not');
+  const total = rows.length - groups.bad.length;
   return (
     <div className="lv-library">
-      <div className="lv-lib-head"><p className="muted">{t('{a} of {b} are proposed for slides. Charts with readable numbers are redrawn as editable charts; pictures are placed as they are. You decide: “Use” always shows it, “Skip” never.', { a: chosen, b: rows.filter((x) => x.treatment !== 'discard').length })}</p>
-        <label className="lv-check"><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> {t('Show rejected too')}</label></div>
-      {touched.length > 0 && onApply && (
-        <div className="lv-apply"><span>{t('Your choices apply to the slides when a section is written again:')}</span>
-          {touched.map((k) => <button key={k} className="btn primary sm" disabled={!!busy} onClick={() => run('apply', async () => { await onApply(k); setTouched((x) => x.filter((y) => y !== k)); })}>{busy === 'apply' ? <Spin size={13} /> : <RefreshCw size={13} />} {title(k)}</button>)}</div>
-      )}
-      <ul className="lv-assets">{shown.map((a) => <AssetCard key={a.id} a={a} rid={rid} sections={sections} reload={load} toast={toast} onTouch={touch} />)}</ul>
+      <div className="lv-lib-head"><p className="muted">{t('{a} of {b} pictures, charts and tables are used in the report. Choose “Use” and a section: the system picks the slide, the layout and the crop, and moves the text so that everything fits. “Remove” takes a picture off the slides again.', { a: groups.used.length, b: total })}</p></div>
+      <div className="lv-seg sm" role="tablist" style={{ marginBottom: 14 }}>
+        {[['used', 'Used'], ['not', 'Not used'], ['bad', 'Not usable']].map(([k, l]) => <button key={k} role="tab" aria-selected={cur === k} className={cur === k ? 'on' : ''} onClick={() => setTab(k)}>{t(l)}<b>{groups[k].length}</b></button>)}
+      </div>
+      {groups[cur].length === 0 ? <p className="muted small">{cur === 'used' ? t('Nothing is used yet. Open “Not used” and choose what belongs in the report.') : t('Nothing here.')}</p>
+        : <ul className="lv-assets">{groups[cur].map((a) => <AssetCard key={a.id} a={a} rid={rid} sections={sections} reload={load} toast={toast} onChanged={onChanged} onShow={onShow} />)}</ul>}
     </div>
   );
 }

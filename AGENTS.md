@@ -20,6 +20,9 @@ The front end only calls the backend; only the backend calls the agents; agents 
 ## Analysis quality (do not weaken)
 The `analysis-planner` agent makes the brief (core question, working answer, per-section questions, analyses, visual) that every later stage reads; `backend/app/services/frame.py` builds and stores it and `backend/app/services/depth.py` is the code depth check. Keep both when changing the pipeline. Tests: `backend/tests/test_analysis_brief.py`, `agents/tests/test_agents.py`.
 
+## Pictures and added material (do not weaken)
+The author's picture choice goes through `backend/app/services/pictures.py` (`sync`) and the `picture-placer` agent: code builds the feasible options and applies the choice, the model picks among them and never rewrites slide text. Material added after the first draft goes through `backend/app/services/update.py`: reading changes nothing; applying rewrites only the sections the author ticked and is undoable. Tests: `backend/tests/test_analysis_brief.py`, `backend/tests/test_material_update.py`.
+
 ## Rules
 - Never commit secrets. `agents/.env` holds the Foundry settings and is git-ignored. Do not print keys or tokens.
 - Do not invent endpoints, deployment names, tenant ids or URLs; ask the user.

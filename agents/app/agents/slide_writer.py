@@ -23,6 +23,7 @@ class SlideAsset(BaseModel):
     source: str = ""  # where it comes from
     origin: str = ""  # document | web | crop
     reason: str = ""  # why the curator chose it for the section
+    pinned: bool = False  # the author chose this picture for the section: it must be on a slide
 
 
 class SlideSection(BaseModel):
@@ -99,7 +100,8 @@ For each slide ("storyline.slides" slides; fewer only if the content is thin) re
   (the real product or plant, an architecture or process diagram, a screenshot of the tool, a chart that cannot be redrawn): then use a layout with an image slot ("image-text"), put the
   asset id in the image block, a factual caption of what it shows (with its source), and bullets that read the picture, not describe it. At most one picture per slide; if two pictures
   qualify and the section has slides to spare, give each its own slide. Never use a picture as decoration, a picture of a chart whose numbers are offered as a native chart, or a
-  picture whose description does not fit the slide. A table asset becomes a table block (header and rows as given). If no picture fits, use none.
+  picture whose description does not fit the slide. A picture with "pinned": true was chosen by the author: place it whatever you think of it, on the slide it fits best (layouts
+  image-text, text-image, image-narrow for portrait pictures, image-wide for very wide ones with 2-3 short bullets, image-callout, image-full). A table asset becomes a table block (header and rows as given). If no picture fits, use none.
 - "notes": speaker notes in 3-5 sentences: what to say beyond the slide, the caveats and the open points of the section, from the claims only.
 - Every block cites claim_ids/calc_ids that support it. Use all important approved claims across the slides; do not add statements.
 If "instruction" is given, revise "previous_slides" accordingly. If "issues" are given, fix exactly those (a number not found in the ledger must be removed or replaced by one from "numbers").

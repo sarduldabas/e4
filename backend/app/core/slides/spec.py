@@ -118,8 +118,25 @@ def _block(raw: dict, slot: str, lim: dict, box: dict, warnings: list[str]) -> d
     if t == "image":
         if not raw.get("asset_id"):
             return None
-        return {"type": t, "slot": slot, "asset_id": str(raw["asset_id"]), "caption": _s(raw.get("caption"), 160)}
+        out = {"type": t, "slot": slot, "asset_id": str(raw["asset_id"]), "caption": _s(raw.get("caption"), 160)}
+        crop = clean_crop(raw.get("crop"))
+        if crop:
+            out["crop"] = crop
+        return out
     return None
+
+
+def clean_crop(c) -> dict | None:
+    """A crop box as fractions of the picture {x, y, w, h}; None when it is missing, unreadable or (almost) the whole picture."""
+    try:
+        x, y, w, h = (float(c[k]) for k in ("x", "y", "w", "h"))
+    except (TypeError, KeyError, ValueError):
+        return None
+    x, y = min(max(x, 0.0), 0.9), min(max(y, 0.0), 0.9)
+    w, h = min(w, 1 - x), min(h, 1 - y)
+    if w < 0.1 or h < 0.1 or (w > 0.985 and h > 0.985):
+        return None
+    return {"x": round(x, 4), "y": round(y, 4), "w": round(w, 4), "h": round(h, 4)}
 
 
 def normalise(spec: dict, lang: str = "de") -> tuple[dict, list[str]]:

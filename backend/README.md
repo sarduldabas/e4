@@ -43,6 +43,10 @@ the draft in `DECK_REVIEW` is saved as it is edited, and downloading it is recor
 
 Rules the orchestrator enforces: nothing blocks the author (an open flag or a claim the verifier did not support is shown under *needs attention*, and the claim stays out of the slides); edited claims are verified again; every slide bullet must point to an approved claim;
 chart numbers must be numbers from the ledger; calculations are computed by `app/core/calc.py`, not by a model;
+**Pictures.** `backend/app/services/pictures.py` (`sync`) keeps the slides in line with what the author chose: it removes pictures that are no longer wanted (a slide made only for the picture is deleted; a text slide that was converted gets its text layout back, recorded in `Slide.meta`), and places pinned pictures through the `picture-placer`. The generator calls it after building the deck. Picture layouts: `image-text`, `text-image`, `image-narrow`, `image-wide`, `image-callout`, `image-full`; an optional `crop` ({x,y,w,h} as fractions) trims empty margins or focuses the picture; the front end and the PPTX draw the same crop.
+
+**Adding material after the first draft** (`services/update.py`): upload with `POST /files` (allowed in the draft stage), `material/read`, look at the impact, `material/updates/{id}/apply` for the sections the author ticks. Stored in `Report.material_updates`. Cost: reading is one extraction per new file; applying costs about one section run per chosen section.
+
 Ask AI on a section or the whole deck first stores a snapshot (the last 5 are kept) and then redoes only what it touches; hand edits in a re-written section are replaced, `POST /deck/ask/undo` restores them.
 
 **Export packing** (`app/core/slides/pack.py`, PowerPoint only; the web view keeps one slide per section slide): consecutive text slides of different sections share a page while the first is less than 75% full and the sum fits (at most 3 parts, 10 lines); each part's title becomes a bold heading line. `deck_view` reports `shares_with_next` and `export.slides` so the screen says how many pages the file will have.
@@ -59,7 +63,11 @@ See `.env.example`: services, storage, `ALLOW_WEB`, `GAP_ROUNDS`, `MAX_ASSETS_AN
 ## Research plan and asset library endpoints
 - `GET /api/v1/reports/{id}/research-plan`: the planner's strategy, needs and queries per round, what each round found, web notes
 - `GET /api/v1/reports/{id}/assets`: every picture, chart and table with the analyst's description, treatment (use / redraw / discard) and the curator's choice
-- `PATCH /api/v1/reports/{id}/assets/{asset_id}`: `user_choice` (`use`, `skip`, null), `section_key`, `caption`
+- `PATCH /api/v1/reports/{id}/assets/{asset_id}`: `user_choice` (`use`, `skip`, null), `section_key`, `caption`. In the draft stage the choice takes effect at once: `use` places the picture (the `picture-placer` agent picks slide, layout, crop and caption; text is moved by `normalise`, never rewritten), `skip`/null or another section takes it off again. Returns `{ok, section_key, placed, removed, notes}`
+- `GET /api/v1/reports/{id}/material`: files waiting to be read and the earlier material updates
+- `POST /api/v1/reports/{id}/material/read` `{links}`: job; reads **only** the new files and links (screen, read, extract, assess pictures, curate) and stores an impact per section (new findings and figures, conflicts with earlier evidence, open questions that may be answered, new pictures, slides the author edited, level high / medium / low). The draft is not changed
+- `POST /api/v1/reports/{id}/material/updates/{id}/apply` `{sections}`: job; snapshot, then analysis and slides of the chosen sections only (no research planner, no gap rounds, no re-extraction); other sections stay as they are. `POST /deck/ask/undo` takes the whole step back
+- `POST /api/v1/reports/{id}/material/updates/{id}/dismiss`
 - `GET /api/v1/reports/{id}/assets/{asset_id}`: the picture itself
 
 ## Sample reports

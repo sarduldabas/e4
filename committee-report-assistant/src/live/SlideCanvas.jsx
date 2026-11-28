@@ -212,10 +212,23 @@ function Table({ b, box, th, edit }) {
 }
 
 function Image({ b, box, th, rid }) {
+  // as large as fits the slot, never stretched, centred; a crop box (fractions of the picture) cuts it first. The PowerPoint file is built the same way.
+  const [nat, setNat] = useState(null);
+  const room = b.caption ? box.h - 32 : box.h;
+  const src = api.assetUrl(rid, b.asset_id);
+  const c = b.crop;
+  let pw = box.w, ph = room;
+  if (nat) {
+    const iw = nat.w * (c ? c.w : 1), ih = nat.h * (c ? c.h : 1), k = Math.min(box.w / iw, room / ih);
+    pw = iw * k; ph = ih * k;
+  }
   return (
-    <div style={{ position: 'absolute', left: box.x, top: box.y, width: box.w, height: box.h, display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
-      <img src={api.assetUrl(rid, b.asset_id)} alt={b.caption || ''} style={{ maxWidth: '100%', maxHeight: b.caption ? box.h - 32 : box.h, objectFit: 'contain' }} />
-      {b.caption && <div style={{ fontSize: 11, color: th.colors.muted, fontFamily: th.fonts.body, marginTop: 6 }}>{b.caption}</div>}
+    <div style={{ position: 'absolute', left: box.x, top: box.y, width: box.w, height: box.h, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
+      <div style={{ width: pw, height: ph, overflow: 'hidden', position: 'relative', flex: 'none' }}>
+        <img src={src} alt={b.caption || ''} onLoad={(e) => setNat({ w: e.target.naturalWidth, h: e.target.naturalHeight })} draggable={false}
+          style={c && nat ? { position: 'absolute', width: pw / c.w, height: ph / c.h, left: -(c.x * pw) / c.w, top: -(c.y * ph) / c.h, maxWidth: 'none' } : { width: '100%', height: '100%', objectFit: 'contain' }} />
+      </div>
+      {b.caption && <div style={{ fontSize: 11, color: th.colors.muted, fontFamily: th.fonts.body, marginTop: 6, textAlign: 'center' }}>{b.caption}</div>}
     </div>
   );
 }

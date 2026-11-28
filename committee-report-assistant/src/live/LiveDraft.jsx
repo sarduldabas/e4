@@ -9,6 +9,7 @@ import { Empty, errText, Spin, useAction } from './kit.jsx';
 import { ActionBar, SourceIcon } from '../components/ui.jsx';
 import AskAI, { useThread } from '../components/AskAI.jsx';
 import { ImageLibrary, ResearchPlan, Running, Sources } from './LiveMaterial.jsx';
+import { AddMaterial } from './LiveAddMaterial.jsx';
 import SlideCanvas from './SlideCanvas.jsx';
 
 const isSystem = (s) => s.section_key.startsWith('_');
@@ -68,17 +69,18 @@ function Why({ slide }) {
 }
 
 // ------------------------------------------------------------------------------------------ the material behind the draft
-function Material({ rid, sections, toast, onClose, onApply }) {
-  const [tab, setTab] = useState('sources');
+function Material({ rid, sections, toast, onClose, start, job, undo, onChanged, onShow, onStarted, onUndo }) {
+  const [tab, setTab] = useState(start || 'sources');
   return (
     <div className="lv-drawer" role="dialog" aria-label={t('Material')}>
       <div className="lv-drawer-in">
         <header><h2>{t('The material behind the slides')}</h2><button className="iconbtn" onClick={onClose} aria-label={t('Close')}><X size={18} /></button></header>
         <div className="lv-seg" role="tablist">
-          {[['sources', 'Sources'], ['images', 'Pictures and charts'], ['plan', 'Research plan']].map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{t(l)}</button>)}
+          {[['add', 'Add material'], ['sources', 'Sources'], ['images', 'Pictures and charts'], ['plan', 'Research plan']].map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{t(l)}</button>)}
         </div>
         <div className="lv-drawer-body">
-          {tab === 'sources' ? <Sources rid={rid} /> : tab === 'images' ? <ImageLibrary rid={rid} sections={sections} toast={toast} onApply={onApply} /> : <ResearchPlan rid={rid} />}
+          {tab === 'add' ? <AddMaterial rid={rid} job={job} undo={undo} toast={toast} onStarted={onStarted} onUndo={onUndo} />
+            : tab === 'sources' ? <Sources rid={rid} /> : tab === 'images' ? <ImageLibrary rid={rid} sections={sections} toast={toast} onChanged={onChanged} onShow={(id) => { onShow(id); onClose(); }} /> : <ResearchPlan rid={rid} />}
         </div>
       </div>
     </div>
@@ -176,7 +178,6 @@ function Editor({ rid, c, reload, layouts, lang, toast }) {
   const del = () => window.confirm(t('Delete this slide?')) && run('del', async () => { await api.deleteSlide(rid, slide.id); await load(); });
   const drop = (to) => { const id = drag.current; drag.current = null; if (id && id !== deck.slides[to]?.id) run('mv', async () => { await api.moveSlide(rid, id, to); await load(true); }); };
   const download = () => run('dl', async () => { const { name, blob } = await api.downloadDeck(rid); saveBlob(blob, name); toast(t('PowerPoint file saved: {n} slides.', { n: deck.export.slides })); });
-  const applyPictures = (key) => api.ask(rid, { text: lang === 'de' ? 'Setze die gewählten Bilder und Diagramme dieses Abschnitts neu ein.' : 'Place the chosen pictures and charts of this section again.', scope: 'section', section_key: key }).then(() => reload());
   const jump = (id) => setSel(id);
 
   const res = slide ? result[slide.id] : null;
@@ -216,7 +217,8 @@ function Editor({ rid, c, reload, layouts, lang, toast }) {
         <main className="canvas-col">
           <div className="canvas-bar">
             <span className="tpl"><FileText size={14} /> {deck.template || t('Committee template')}</span>
-            <button className="btn quiet sm" onClick={() => setDrawer(true)}><Layers size={14} /> {t('Material')}</button>
+            <button className="btn quiet sm" onClick={() => setDrawer('sources')}><Layers size={14} /> {t('Material')}</button>
+            <button className="btn quiet sm" onClick={() => setDrawer('add')}><Plus size={14} /> {t('Add material')}</button>
             <span className="grow" />
             <button className="iconbtn" disabled={idx <= 0} onClick={() => setSel(deck.slides[idx - 1].id)} aria-label={t('Previous slide')}><ChevronLeft size={18} /></button>
             <span className="small muted">{t('Slide {n} of {total}', { n: idx + 1, total: deck.slides.length })}</span>
@@ -277,7 +279,8 @@ function Editor({ rid, c, reload, layouts, lang, toast }) {
       </ActionBar>
 
       {present && <Present deck={deck} layouts={layouts} theme={theme} lang={lang} rid={rid} start={Math.max(0, idx)} onClose={() => setPresent(false)} />}
-      {drawer && <Material rid={rid} sections={sections} toast={toast} onClose={() => setDrawer(false)} onApply={applyPictures} />}
+      {drawer && <Material rid={rid} sections={sections} toast={toast} onClose={() => setDrawer(false)} start={drawer === true ? 'sources' : drawer} job={job} undo={deck.ai_undo} onChanged={() => load(true)} onShow={jump}
+        onStarted={async () => { await reload(); }} onUndo={undoAi} />}
     </div>
   );
 }

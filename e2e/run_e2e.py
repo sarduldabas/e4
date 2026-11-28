@@ -149,6 +149,36 @@ def main(keep: bool = False, url: str | None = None) -> int:
         text = "\n".join(sh.text_frame.text for s in prs.slides for sh in s.shapes if sh.has_text_frame)
         check("12 Mio" in text and "Quellen" in text, "deck contains the verified figure and a sources slide")
         check(any(sh.has_chart for s in prs.slides for sh in s.shapes if getattr(sh, "has_chart", False)), "deck contains a native chart built from ledger numbers")
+        step("pictures chosen by the author, and material added after the first draft")
+        lib = c.get(f"/api/v1/reports/{rid}/assets").json()
+        items = lib["assets"] if isinstance(lib, dict) and "assets" in lib else lib
+        free = next((a for a in items if not a.get("chosen") and a.get("usable", True)), None)
+        sect = next(x["key"] for x in f["sections"] if x["key"].startswith("zeitplan") or x["key"].startswith("risiken"))
+        n0 = len(c.get(f"/api/v1/reports/{rid}/deck").json()["slides"])
+        if free:
+            r = c.patch(f"/api/v1/reports/{rid}/assets/{free['id']}", json={"user_choice": "use", "section_key": sect}).json()
+            d3 = c.get(f"/api/v1/reports/{rid}/deck").json()
+            check(r["ok"] and any(free["id"] in s["asset_ids"] for s in d3["slides"]), f"a chosen picture is placed on a slide by the system ({r.get('placed')})")
+            check(any(s["spec"]["layout"].startswith("image") or s["spec"]["layout"] == "text-image" for s in d3["slides"] if free["id"] in s["asset_ids"]), "with a picture layout")
+            c.patch(f"/api/v1/reports/{rid}/assets/{free['id']}", json={"user_choice": "skip"})
+            d4 = c.get(f"/api/v1/reports/{rid}/deck").json()
+            check(not any(free["id"] in s["asset_ids"] for s in d4["slides"]) and len(d4["slides"]) <= len(d3["slides"]), "taking the picture off removes it from the slides again")
+        else:
+            print("  info  no unused picture in these samples; picture placement is covered by the backend tests")
+        before = {s["id"]: s["spec"] for s in c.get(f"/api/v1/reports/{rid}/deck").json()["slides"]}
+        up = c.post(f"/api/v1/reports/{rid}/files", files={"file": ("Nachtrag.txt", "Option A kostet nun 13 Mio € über 24 Monate laut aktualisiertem Angebot.".encode(), "text/plain")}, data={"role": "source"})
+        check(up.status_code == 201, "a file can still be added in the draft stage")
+        m = c.post(f"/api/v1/reports/{rid}/material/read", json={"links": []})
+        check(m.status_code in (200, 202), "reading only the new material runs as a job")
+        check(job(rid, m.json()["job_id"])["status"] == "done", "the new material was read")
+        upd = c.get(f"/api/v1/reports/{rid}/material").json()["updates"][0]
+        check(upd["status"] == "pending" and upd["evidence_new"] >= 1, f"impact listed per section ({list(upd['sections'])})")
+        after = {s["id"]: s["spec"] for s in c.get(f"/api/v1/reports/{rid}/deck").json()["slides"]}
+        check(before == after, "reading changed nothing in the draft")
+        key = next(iter(upd["sections"]))
+        ap = c.post(f"/api/v1/reports/{rid}/material/updates/{upd['id']}/apply", json={"sections": [key]})
+        check(ap.status_code in (200, 202) and job(rid, ap.json()["job_id"])["status"] == "done", f"only the chosen section is written again ({key})")
+        check(c.post(f"/api/v1/reports/{rid}/deck/ask/undo").status_code == 200, "and the whole step can be undone")
         if keep:
             out = ROOT / "e2e" / "out"
             out.mkdir(exist_ok=True)

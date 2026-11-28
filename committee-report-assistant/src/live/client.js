@@ -57,6 +57,10 @@ export const api = {
   sources: (rid) => get(`${R(rid)}/sources`),
   researchPlan: (rid) => get(`${R(rid)}/research-plan`),
   assets: (rid) => get(`${R(rid)}/assets`),
+  material: (rid) => get(`${R(rid)}/material`),
+  materialRead: (rid, links) => post(`${R(rid)}/material/read`, { links: links || [] }),
+  materialApply: (rid, uid, sections) => post(`${R(rid)}/material/updates/${uid}/apply`, { sections }),
+  materialDismiss: (rid, uid) => post(`${R(rid)}/material/updates/${uid}/dismiss`),
   patchAsset: (rid, id, body) => patch(`${R(rid)}/assets/${id}`, body),
   // brief
   proposeOutline: (rid, instructions) => post(`${R(rid)}/outline/propose`, instructions === undefined ? undefined : { instructions }),

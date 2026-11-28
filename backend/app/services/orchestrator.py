@@ -200,6 +200,45 @@ class Orchestrator:
 
         return self.ctx.jobs.submit(rid, "research", job)
 
+    # ------------------------------------------------------------------ material added after the first draft
+    def material(self, rid: str) -> dict:
+        from . import update
+        with self.ctx.db.session() as s:
+            get_report(s, rid)
+        return {"pending": update.pending_files(self.ctx, rid), "updates": update.updates(self.ctx, rid)}
+
+    def material_read(self, rid: str, links: list[str] | None = None) -> str:
+        """Reads the files and links added since the draft and works out what they change. The draft is not touched."""
+        from . import update
+        with self.ctx.db.session() as s:
+            r = get_report(s, rid)
+            require_state(r, "DECK_REVIEW")
+            log_event(s, rid, "material_read_start", links=len(links or []))
+
+        def job(prog: Progress) -> None:
+            update.read_new(self.ctx, rid, prog, links)
+
+        return self.ctx.jobs.submit(rid, "material", job)
+
+    def material_apply(self, rid: str, uid: str, sections: list[str]) -> str:
+        from . import update
+        with self.ctx.db.session() as s:
+            r = get_report(s, rid)
+            require_state(r, "DECK_REVIEW")
+            if not any(u["id"] == uid for u in (r.material_updates or [])):
+                raise NotFound(uid)
+
+        def job(prog: Progress) -> None:
+            update.apply(self.ctx, rid, prog, uid, sections)
+
+        return self.ctx.jobs.submit(rid, "material", job)
+
+    def material_dismiss(self, rid: str, uid: str) -> dict:
+        from . import update
+        with self.ctx.db.session() as s:
+            get_report(s, rid)
+        return update.dismiss(self.ctx, rid, uid)
+
     # ------------------------------------------------------------------ the evidence behind the slides
     def findings(self, rid: str) -> dict:
         with self.ctx.db.session() as s:

@@ -55,7 +55,7 @@ def run_generate(ctx: Context, rid: str, prog: Progress, only: list[str] | None 
                          "payload": {**base, "section": {"key": o.key, "title": o.title, "layout": o.layout, "suggested_slides": o.suggested_slides, "headline": d.headline if d else "",
                                                          "claims": [claim_payload(c) for c in claims], "charts": d.charts if d else [], "open_points": d.open_points if d else [],
                                                          "assets": [{"id": a.id, "kind": a.kind, "caption": a.caption, "table": a.table, "description": a.description or "", "role": a.role or "",
-                                                                    "source": srcs.get(a.source_id, ""), "origin": a.origin or ""} for a in assets]},
+                                                                    "source": srcs.get(a.source_id, ""), "origin": a.origin or "", "pinned": a.user_choice == "use"} for a in assets]},
                                      "instruction": " ".join(x for x in ((instructions or {}).get(o.key), standing.get(o.key)) if x) or None,
                                      "previous_slides": prev if (instructions or {}).get(o.key) else []}})
         keep_summary = {x.section_key: x for x in s.query(Slide).filter_by(report_id=rid, version_no=ver).all() if x.section_key in ("_summary", "_decision") and x.user_edited}
@@ -117,6 +117,11 @@ def run_generate(ctx: Context, rid: str, prog: Progress, only: list[str] | None 
             d.storyline = {"deck_title": story.get("deck_title"), "slides_per_section": per, "section_plans": story.get("section_plans", [])}
     prog.update("building file", steps - 1, steps, "PowerPoint erstellen")
     build_deck_file(ctx, rid)
+    try:  # a picture the author chose must be on a slide, whatever the writer thought of it
+        from . import pictures
+        pictures.sync(ctx, rid, [w["key"] for w in work] or None)
+    except Exception:  # noqa: BLE001  the draft is complete without it; the library can place it again
+        pass
     with ctx.db.session() as s:
         d = s.query(Deck).filter_by(report_id=rid, version_no=ver).first()
         if d:
