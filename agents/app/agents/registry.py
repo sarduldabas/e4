@@ -1,6 +1,7 @@
 """All agents of the solution, by id."""
 from __future__ import annotations
 
+from .analysis_planner import AnalysisPlanner
 from .asset_analyst import AssetAnalyst
 from .asset_curator import AssetCurator
 from .brief import Brief
@@ -23,7 +24,7 @@ from .web_researcher import WebResearcher
 from .web_search import WebSearch
 
 AGENT_CLASSES: list[type[BaseAgent]] = [
-    Brief, TemplateAnalyst, DocumentReader, Interviewer, SourcePlanner, SourceScreener, WebSearch, WebResearcher, EvidenceExtractor,
+    Brief, TemplateAnalyst, DocumentReader, Interviewer, AnalysisPlanner, SourcePlanner, SourceScreener, WebSearch, WebResearcher, EvidenceExtractor,
     AssetAnalyst, AssetCurator, SectionAnalyst, Verifier, RedTeam, StorylineArchitect, SlideWriter, SlideEditor, EditPlanner, FeedbackInterpreter,
 ]
 

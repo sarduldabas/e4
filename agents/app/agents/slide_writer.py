@@ -18,6 +18,11 @@ class SlideAsset(BaseModel):
     kind: Literal["image", "table", "chart"]
     caption: str = ""
     table: list[list[str]] | None = None  # the rows of a table taken from a source (first row = header)
+    description: str = ""  # what the picture shows (the asset analyst's reading)
+    role: str = ""  # photo | diagram | screenshot | chart | table_image ...
+    source: str = ""  # where it comes from
+    origin: str = ""  # document | web | crop
+    reason: str = ""  # why the curator chose it for the section
 
 
 class SlideSection(BaseModel):
@@ -38,6 +43,13 @@ class Storyline(BaseModel):
     index: int = 1
     count: int = 1
     slides: int = 1  # how many slides this section gets
+    core_question: str = ""  # what the whole report answers
+    lead: str = ""  # the message this section's slides must land
+    visual: str = ""  # what should carry the section: comparison | trend | share | table | timeline | kpis | image | text
+    role: str = ""  # the part the section plays in the story
+    questions: list[str] = Field(default_factory=list)  # what the section had to answer
+    challenges: list[str] = Field(default_factory=list)  # what a sceptical member will ask
+    previous_visuals: list[str] = Field(default_factory=list)  # layouts of the slides planned for the two sections before this one: vary them
 
 
 class SlideIssue(BaseModel):
@@ -81,6 +93,13 @@ For each slide ("storyline.slides" slides; fewer only if the content is thin) re
   option-by-criterion comparisons. Take values ONLY from "numbers" (use their "text" as written), from the offered "charts" and from the claims. Never compute, round,
   convert or invent a figure. A table or chart row you cannot fill from the request is left out.
 - Bullets: at most 5 per slide, at most 22 words each, each tied to claim ids; state the reading of the numbers ("so what"), not a repetition of the visual.
+- The section has a plan: "storyline.lead" is the message its slides must land (the first slide's title says it), "storyline.visual" is what should carry it, "storyline.challenges"
+  are what a sceptical member asks (answer them in a bullet or in the notes where the claims allow), "storyline.previous_visuals" are the visuals of the sections just before: choose a different one if the content allows.
+- PICTURES: "section.assets" lists pictures and tables from the sources, each with description, role and why it was chosen. A picture earns a place only if it shows what the message is about
+  (the real product or plant, an architecture or process diagram, a screenshot of the tool, a chart that cannot be redrawn): then use a layout with an image slot ("image-text"), put the
+  asset id in the image block, a factual caption of what it shows (with its source), and bullets that read the picture, not describe it. At most one picture per slide; if two pictures
+  qualify and the section has slides to spare, give each its own slide. Never use a picture as decoration, a picture of a chart whose numbers are offered as a native chart, or a
+  picture whose description does not fit the slide. A table asset becomes a table block (header and rows as given). If no picture fits, use none.
 - "notes": speaker notes in 3-5 sentences: what to say beyond the slide, the caveats and the open points of the section, from the claims only.
 - Every block cites claim_ids/calc_ids that support it. Use all important approved claims across the slides; do not add statements.
 If "instruction" is given, revise "previous_slides" accordingly. If "issues" are given, fix exactly those (a number not found in the ledger must be removed or replaced by one from "numbers").
@@ -93,14 +112,23 @@ If "instruction" is given, revise "previous_slides" accordingly. If "issues" are
         title = clip(s.headline or (s.claims[0].text if s.claims else s.title), 140)
         size = 4
         groups = [s.claims[i:i + size] for i in range(0, max(len(s.claims), 1), size)][: max(1, inp.storyline.slides)] or [[]]
+        if any(a.kind == "image" for a in s.assets) and len(groups) < 2 and len(s.claims) >= 2:  # a picture gets a slide of its own
+            groups = [s.claims[: len(s.claims) // 2 or 1], s.claims[len(s.claims) // 2 or 1:]]
         slides: list[SlideSpecOut] = []
+        images = [a for a in s.assets if a.kind == "image"]
         for n, g in enumerate(groups):
             blocks: list[Block] = []
             bullets = Block(slot="bullets", type="bullets", items=[{"text": clip(c.text, 200), "claim_ids": [c.id]} for c in g])
             chart = s.charts[0] if n == 0 and s.charts else None
             table = next((a for a in s.assets if a.kind == "table" and a.table), None) if n == 0 and not chart else None
+            pic = images[0] if images and ((n == 0 and not chart and not table) or (n == 1 and images)) else None
+            if pic:
+                images = images[1:]
             layout = "bullets"
-            if chart:
+            if pic:
+                layout = "image-text"
+                blocks.append(Block(slot="image", type="image", asset_id=pic.id, caption=clip(pic.caption or pic.description, 140)))
+            elif chart:
                 layout = "chart-text"
                 cl = chart.claim_ids or [c.id for c in g[:2]]
                 blocks.append(Block(slot="chart", type="chart", chart={"type": chart.type, "title": chart.title, "unit": chart.unit or "", "labels": chart.labels,
@@ -119,9 +147,10 @@ If "instruction" is given, revise "previous_slides" accordingly. If "issues" are
         claim_ids = {c.id for c in s.claims}
         calc_ids = {i for n in inp.numbers for i in n.calc_ids} | {i for ch in s.charts for i in ch.calc_ids}
         assets = {a.id for a in s.assets if a.kind == "image"}
-        slides = []
+        slides, used = [], set()
         for sl in out.slides:
-            blocks = check_blocks(sl.blocks, sl.layout, claim_ids=claim_ids, calc_ids=calc_ids, assets=assets)
+            blocks = check_blocks(sl.blocks, sl.layout, claim_ids=claim_ids, calc_ids=calc_ids, assets=assets - used)  # a picture appears once
+            used |= {b.asset_id for b in blocks if b.type == "image"}
             if blocks:
                 slides.append(sl.model_copy(update={"blocks": blocks, "title": clip(sl.title, 150) or s.title, "notes": clip(sl.notes, 1800)}))
         if not slides and s.claims:

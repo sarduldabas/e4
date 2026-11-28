@@ -27,6 +27,8 @@ class RedTeamInput(BaseModel):
     topic: str = ""
     committee: str | None = None
     decision_requested: str | None = None
+    core_question: str = ""  # what the report is meant to answer (analysis brief)
+    expected_questions: list[str] = Field(default_factory=list)  # the questions the analysis planner expects the committee to ask
     sections: list[DraftSection] = Field(default_factory=list)
 
 
@@ -58,7 +60,8 @@ You are a sceptical member of the committee reading this report before the meeti
   from the analysis); name the claim ids in the text and set "claim_id" to one of them, with a "blocker" severity if the conflict is real.
 - "gap": a section that is empty, thin, or lacks the decision, the cost, the risk owner or the timeline.
 - "weak_claim": a claim with low confidence or without a figure where one is needed.
-Use only the draft in the request. Be specific and brief; no praise. "verdict": one sentence on whether the report is ready for
+"core_question" is what the report must answer: if the draft does not answer it, that is a "gap" with severity "blocker". "expected_questions" are what the committee is expected to
+ask: for each one the draft does not answer, raise a "question" (the sharpest first, merged with your own). Use only the draft in the request. Be specific and brief; no praise. "verdict": one sentence on whether the report is ready for
 the committee. Use "blocker" only for things that make the report misleading or unusable; the user can overrule everything else."""
 
     def rules(self, inp: RedTeamInput) -> RedTeamOutput:
@@ -93,6 +96,10 @@ the committee. Use "blocker" only for things that make the report misleading or 
             if tp and tp[0] in COMMITTEE_QUESTIONS and q < 5:
                 q += 1
                 ch.append(Challenge(section_key=s.key, kind="question", severity="info", text=i(lang, COMMITTEE_QUESTIONS[tp[0]])))
+        claim_tokens = [tokens(c.text) for s in inp.sections for c in s.claims]
+        for qtext in inp.expected_questions[:6]:
+            if not any(overlap(tokens(qtext), ct) >= 0.34 for ct in claim_tokens):
+                ch.append(Challenge(kind="question", severity="info", text=clip(qtext, 260)))
         if not inp.decision_requested:
             ch.append(Challenge(kind="gap", severity="warning", text="Die gewünschte Entscheidung des Gremiums ist nicht genannt." if lang == "de" else "The decision requested from the committee is not stated."))
         unver = [s.title for s in inp.sections if not s.verified]

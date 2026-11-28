@@ -237,6 +237,11 @@ def delete_slide(rid: str, slide_id: str, request: Request):
     orch(request).delete_slide(rid, slide_id)
 
 
+@router.get("/analysis-brief", summary="What the report must prove (case, core question, options, story, per-section questions) and how deep each section went")
+def analysis_brief(rid: str, request: Request):
+    return orch(request).analysis_brief(rid)
+
+
 @router.get("/research-plan", summary="The research planner's decisions per round and what each round found")
 def research_plan(rid: str, request: Request):
     return orch(request).research_plan(rid)

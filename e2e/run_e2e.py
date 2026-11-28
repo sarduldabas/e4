@@ -123,6 +123,9 @@ def main(keep: bool = False, url: str | None = None) -> int:
         check(r["status"] == "flagged" and r["verdict"] in ("unsupported", "contradicted"), f"edited claim with a wrong number is flagged ({r['verdict']})")
         d = c.get(f"/api/v1/reports/{rid}/deck").json()
         check(any(a["kind"] == "claim" and a["id"] == victim["id"] for a in d["attention"]), "the left-out claim is listed under attention")
+        ab = c.get(f"/api/v1/reports/{rid}/analysis-brief").json()
+        check(bool(ab["brief"] and ab["brief"]["core_question"]) and all(f["questions"] for f in ab["brief"]["sections"]), f"analysis brief: {ab['brief']['case_type']}, {len(ab['brief']['sections'])} sections with their questions")
+        check(all(q is not None and "questions" in q for q in ab["quality"].values()) and bool(ab["quality"]), "every section recorded how deep it went")
         check(len(d["slides"]) >= 4 and d["has_file"] and d["export"]["slides"] <= len(d["slides"]), f"{len(d['slides'])} slides in the draft, {d['export']['slides']} pages in the file")
         check(all(b["claim_ids"] for s in d["slides"] for b in s["bullets"]), "every bullet is tied to a claim")
         sl = next(s for s in d["slides"] if s["bullets"])
@@ -154,7 +157,7 @@ def main(keep: bool = False, url: str | None = None) -> int:
         step("audit trail")
         runs = c.get(f"/api/v1/reports/{rid}/agent-runs").json()
         ids = {r["agent"] for r in runs}
-        need = {"template-analyst", "interviewer", "evidence-extractor", "source-planner", "section-analyst", "verifier", "red-team", "storyline-architect", "slide-writer", "edit-planner"}
+        need = {"template-analyst", "interviewer", "evidence-extractor", "source-planner", "analysis-planner", "section-analyst", "verifier", "red-team", "storyline-architect", "slide-writer", "edit-planner"}
         check(need <= ids, f"{len(ids)} agents were called, including every one of the main chain: {sorted(ids)}")
         modes = sorted({r["mode"] for r in runs})
         print(f"  info agent modes used: {modes}" + ("  (llm = your Foundry model answered; rules = the built-in fallback)" if url else ""))

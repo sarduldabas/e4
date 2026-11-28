@@ -16,11 +16,12 @@ from ..core.ingest.model import Image
 from ..models import Evidence, FileRow, Source
 from .ctx import Context, get_report, log_event, outline, set_state
 from . import assets as assets_svc
+from . import frame as frame_svc
 from .ingest import read_document
 from .jobs import Progress
 from .retrieval import select_for_extraction
 
-MAX_WEB_PAGES = 10  # cited pages that are fetched and read in full, over all searches
+MAX_WEB_PAGES = 14  # cited pages that are fetched and read in full, over all searches
 CAP_BY_KIND = {"search": 0.6, "page": 0.7}  # confidence ceiling of evidence from a search briefing / a fetched page
 
 
@@ -82,6 +83,7 @@ class _Round:
         self.added = 0
         self.web_note: str | None = None
         self.web_mode: str | None = None
+        self.brief: dict | None = None  # the analysis brief: what the report must prove, per section the questions it must answer
 
     # ------------------------------------------------------------------ small helpers
     def store_doc(self, sid: str, doc: dict, info: dict | None) -> None:
@@ -99,6 +101,7 @@ class _Round:
             mine = [e for e in rows if e.section_key == sec["key"]]
             missing = [ri for ri in sec.get("required_inputs", []) if not any(len(_tok(ri) & _tok(e.statement)) >= max(1, len(_tok(ri)) // 2) for e in mine)]
             top = sorted(mine, key=lambda e: -e.confidence)[:3]
+            missing = [*frame_svc.frame_of(self.brief, sec["key"]).get("gaps", []), *missing]  # the questions the analysis planner found unanswered come first
             out.append({"section_key": sec["key"], "evidence": len(mine), "numbers": sum(1 for e in mine if e.value is not None), "internal": sum(1 for e in mine if e.origin != "web"),
                         "external": sum(1 for e in mine if e.origin == "web"), "missing": missing[:4], "examples": [e.statement[:160] for e in top]})
         return out
@@ -115,6 +118,11 @@ class _Round:
                     pass
                 out.append({"id": src.id, "name": src.title[:120], "kind": src.kind, "summary": summary, "status": (src.info or {}).get("status", "")})
         return out[:40]
+
+    def refine(self) -> None:
+        """Sharpen the analysis brief with what has been found: which questions the material answers, which are open."""
+        self.brief = frame_svc.build(self.ctx, self.rid, "refine", self.sections, inventory=self.inventory(), coverage=self.coverage()) or self.brief
+        self.sections = frame_svc.enrich(self.sections, self.brief)
 
     def catalogue(self, kinds: list[str], web_ok: bool) -> list[dict]:
         return [{"kind": k, **CATALOG.get(k, {"label": k, "description": "", "query_style": ""})} for k in kinds + (["web"] if web_ok else [])]
@@ -266,7 +274,7 @@ class _Round:
                     self.known_refs.add(h.ref)
                     self._excerpt[src.id] = h.excerpt
                     stats["connector_hits"] += 1
-        web_queries = [q for q in plan["queries"] if q["kind"] == "web"][:10]
+        web_queries = [q for q in plan["queries"] if q["kind"] == "web"][:12]
         if web_queries:
             self.prog.update("searching", None, None, f"{len(web_queries)} Websuchen")
             stats["web_queries"] = len(web_queries)
@@ -324,7 +332,7 @@ def _web_search(ctx: Context, rid: str, base: dict, sections: list[dict], querie
 
 def _plan(ctx: Context, rid: str, rnd: _Round, r_info: dict, kinds: list[str], web_ok: bool, mode: str, number: int, previous: list[str]) -> dict:
     payload = {**rnd.base, "description": r_info["description"], "decision_requested": r_info["decision"], "sections": rnd.sections, "user_statements": r_info["statements"][:20],
-               "available_kinds": kinds, "sources": rnd.catalogue(kinds, web_ok), "allow_web": web_ok, "mode": mode, "round": number, "inventory": rnd.inventory(),
+               "available_kinds": kinds, "sources": rnd.catalogue(kinds, web_ok), "allow_web": web_ok, "mode": mode, "brief": frame_svc.case_brief(rnd.brief), "round": number, "inventory": rnd.inventory(),
                "coverage": rnd.coverage(), "previous_queries": previous[:80], "max_queries": 24 if mode == "initial" else 12}
     return ctx.runner.run("source-planner", payload, report_id=rid)
 
@@ -351,13 +359,19 @@ def run_collect(ctx: Context, rid: str, prog: Progress, only: list[str] | None =
         rnd.origin_of.setdefault(sid, "document")
     kinds = ["files"] + [k for k in KINDS[1:] if ctx.connectors[k].available()]
 
+    # 0. what must this report prove? (case, core question, options, per section the questions it must answer): research and extraction aim at it
+    prog.update("planning", 0, 8, "Analyse planen")
+    rnd.brief = frame_svc.build(ctx, rid, "frame", sections)
+    rnd.sections = frame_svc.enrich(sections, rnd.brief)
+
     # 1. the author's own material first
     prog.update("reading", 0, 8, "Eigenes Material lesen")
     rnd.add_own(uploads, links)
     own = rnd.process()
 
-    # 2. plan for this topic, with the own material known
+    # 2. plan for this topic, with the own material known (and the brief sharpened by what it covers)
     prog.update("planning", 2, 8, "Recherche planen")
+    rnd.refine()
     plan = _plan(ctx, rid, rnd, info, kinds, web_ok, "initial", 1, [])
     asked = [q["query"] for q in plan["queries"]]
 
@@ -370,6 +384,8 @@ def run_collect(ctx: Context, rid: str, prog: Progress, only: list[str] | None =
                   result={**stats, "evidence_own": own, "evidence_new": got, "web": web_ok, "web_mode": rnd.web_mode, "web_note": rnd.web_note})
 
     # 4. gap rounds: what is still thin gets its own targeted search
+    rnd.refine()  # which questions are still open after the first search
+    ran_gap = False
     for n in range(2, 2 + max(0, ctx.settings.gap_rounds)):
         prog.update("gaps", 5, 8, "Lücken schließen")
         gap = _plan(ctx, rid, rnd, info, kinds, web_ok, "gaps", n, asked)
@@ -380,15 +396,18 @@ def run_collect(ctx: Context, rid: str, prog: Progress, only: list[str] | None =
         asked += [q["query"] for q in gap["queries"]]
         stats = rnd.execute(gap)
         got = rnd.process()
+        ran_gap = True
         with ctx.db.session() as s:
             log_event(s, rid, "research_plan", round=n, mode="gaps", strategy=gap.get("strategy", ""), needs=gap.get("needs", []), queries=gap["queries"], result={**stats, "evidence_new": got})
+    if ran_gap:
+        rnd.refine()  # the final picture of what the material answers, for the analysis
     with ctx.db.session() as s:
         log_event(s, rid, "collected", sources=len(rnd.parsed), evidence=rnd.added, skipped_chunks=rnd.skipped_total)
 
     # 5. asset library
     prog.update("assets", 6, 8, "Bilder prüfen und Diagramme lesen")
-    stats = assets_svc.assess(ctx, rid, base, sections)
-    assets_svc.chart_evidence(ctx, rid, sections)
+    stats = assets_svc.assess(ctx, rid, base, rnd.sections)
+    assets_svc.chart_evidence(ctx, rid, rnd.sections)
     prog.update("assets", 7, 8, "Bilder und Tabellen auswählen")
-    assets_svc.curate(ctx, rid, base, sections)
+    assets_svc.curate(ctx, rid, base, rnd.sections)
     prog.update("collected", 8, 8, f"{rnd.added} Belege gefunden")

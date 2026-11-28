@@ -19,10 +19,10 @@ Three services. The front end only talks to the backend; the backend is the only
 ```
 Browser (React + Vite)           Backend (FastAPI)                Agents (FastAPI)
 committee-report-assistant/ -->  backend/   port 8001      -->   agents/   port 8002
-port 5173                        API, database, orchestrator      13 agents, one endpoint each
+port 5173                        API, database, orchestrator      20 agents, one endpoint each
 ```
 
-- **agents/**: the Brief agent plus 16 pipeline agents (17 in total). Stateless, JSON in and JSON out. Each agent has a **model path**
+- **agents/**: 20 agents in total, including the analysis planner. Stateless, JSON in and JSON out. Each agent has a **model path**
   (Foundry / Azure OpenAI) and a **rules path** (plain Python, no model). Mode `auto` uses the model when
   `agents/.env` is complete and otherwise the rules; the response says which one answered (`mode` and `note`).
 - **backend/**: the orchestrator (a plain Python state machine plus a thread job runner), the SQLite database and file store (the

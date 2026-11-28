@@ -5,7 +5,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 from ..core.slides import normalise, numbers_not_in, scrub
 from . import assets as assets_svc
-from ..models import Asset, Claim, Deck, Flag, SectionDraft, Slide
+from ..models import Asset, Claim, Deck, Flag, SectionDraft, Slide, Source
+from . import frame as frame_svc
 from .outline import section_instructions
 from .ctx import Context, claim_payload, current_claims, draft_of, get_report, log_event, outline, set_state
 from .jobs import Progress
@@ -30,9 +31,15 @@ def run_generate(ctx: Context, rid: str, prog: Progress, only: list[str] | None 
         secs = [o for o in all_secs if (o.key in only if only else o.key not in have)]
         approved = {o.key: current_claims(s, rid, ver, o.key, ("approved",)) for o in all_secs}
         drafts = {o.key: draft_of(s, rid, o.key, ver) for o in all_secs}
-        arch_in = {**base, "decision_requested": r.decision_requested or "", "description": r.description or "",
+        brief = r.analysis_brief
+        srcs = {x.id: x.title for x in s.query(Source).filter_by(report_id=rid).all()}
+        picked = {o.key: assets_svc.slide_assets(s, rid, o.key) for o in all_secs}
+        arch_in = {**base, "decision_requested": r.decision_requested or "", "description": r.description or "", "brief": frame_svc.case_brief(brief),
                    "sections": [{"key": o.key, "title": o.title, "headline": drafts[o.key].headline if drafts[o.key] else "", "claims": [claim_payload(c) for c in approved[o.key]],
-                                 "open_points": drafts[o.key].open_points if drafts[o.key] else []} for o in all_secs if approved[o.key]],
+                                 "open_points": drafts[o.key].open_points if drafts[o.key] else [], "role": frame_svc.frame_of(brief, o.key).get("role", ""),
+                                 "visual": frame_svc.frame_of(brief, o.key).get("visual", ""), "has_images": any(a.kind == "image" for a in picked[o.key]),
+                                 "open_questions": [q["text"] for q in ((drafts[o.key].quality or {}).get("questions", []) if drafts[o.key] else []) if q["status"] != "answered"][:3]}
+                                for o in all_secs if approved[o.key]],
                    "numbers": [n for o in all_secs for n in section_numbers(approved[o.key], led.ev, led.calcs, lang, 8)][:24],
                    "challenges": [f.text[:200] for f in s.query(Flag).filter_by(report_id=rid, version_no=ver, origin="red_team", status="open").limit(8).all()]}
         work = []
@@ -41,13 +48,14 @@ def run_generate(ctx: Context, rid: str, prog: Progress, only: list[str] | None 
             if not claims:
                 continue
             d = drafts[o.key]
-            assets = assets_svc.slide_assets(s, rid, o.key)
+            assets = picked[o.key]
             prev = [x.spec for x in s.query(Slide).filter_by(report_id=rid, version_no=ver, section_key=o.key).order_by(Slide.position).all() if x.spec]
             work.append({"key": o.key, "title": o.title, "claims": claims, "numbers": section_numbers(claims, led.ev, led.calcs, lang),
                          "allowed": allowed_numbers(claims, led.ev, led.calcs),
                          "payload": {**base, "section": {"key": o.key, "title": o.title, "layout": o.layout, "suggested_slides": o.suggested_slides, "headline": d.headline if d else "",
                                                          "claims": [claim_payload(c) for c in claims], "charts": d.charts if d else [], "open_points": d.open_points if d else [],
-                                                         "assets": [{"id": a.id, "kind": a.kind, "caption": a.caption, "table": a.table} for a in assets]},
+                                                         "assets": [{"id": a.id, "kind": a.kind, "caption": a.caption, "table": a.table, "description": a.description or "", "role": a.role or "",
+                                                                    "source": srcs.get(a.source_id, ""), "origin": a.origin or ""} for a in assets]},
                                      "instruction": " ".join(x for x in ((instructions or {}).get(o.key), standing.get(o.key)) if x) or None,
                                      "previous_slides": prev if (instructions or {}).get(o.key) else []}})
         keep_summary = {x.section_key: x for x in s.query(Slide).filter_by(report_id=rid, version_no=ver).all() if x.section_key in ("_summary", "_decision") and x.user_edited}
@@ -57,10 +65,16 @@ def run_generate(ctx: Context, rid: str, prog: Progress, only: list[str] | None 
     prog.update("storyline", 0, steps, "Storyline planen")
     story = ctx.runner.run("storyline-architect", arch_in, report_id=rid)
     per = story.get("slides_per_section", {})
+    plans = {p["key"]: p for p in story.get("section_plans", [])}
+    order = [w["key"] for w in work]
 
     def write(w):
-        payload = {**w["payload"], "numbers": w["numbers"], "storyline": {"deck_title": story.get("deck_title", ""), "summary_title": story["summary"]["title"] if story.get("summary") else "",
-                                                                          "index": 1, "count": len(work), "slides": per.get(w["key"], w["payload"]["section"]["suggested_slides"] or 1)}}
+        f, plan, i = frame_svc.frame_of(brief, w["key"]), plans.get(w["key"], {}), order.index(w["key"])
+        payload = {**w["payload"], "numbers": w["numbers"],
+                   "storyline": {"deck_title": story.get("deck_title", ""), "summary_title": story["summary"]["title"] if story.get("summary") else "", "index": i + 1, "count": len(work),
+                                 "slides": per.get(w["key"], w["payload"]["section"]["suggested_slides"] or 1), "core_question": (brief or {}).get("core_question", ""),
+                                 "lead": plan.get("lead", ""), "visual": plan.get("visual", "") or f.get("visual", ""), "role": f.get("role", ""), "questions": f.get("questions", []),
+                                 "challenges": f.get("challenges", []), "previous_visuals": [plans.get(k, {}).get("visual", "") for k in order[max(0, i - 2):i]]}}
         return w["key"], write_section(ctx, rid, payload, w["allowed"], lang)
 
     prog.update("writing slides", 1, steps, f"{len(work)} Abschnitte")
@@ -100,13 +114,13 @@ def run_generate(ctx: Context, rid: str, prog: Progress, only: list[str] | None 
                     put(s, rid, ver, key, 0, sp)
         d = s.query(Deck).filter_by(report_id=rid, version_no=ver).first()
         if d:
-            d.storyline = {"deck_title": story.get("deck_title"), "slides_per_section": per}
+            d.storyline = {"deck_title": story.get("deck_title"), "slides_per_section": per, "section_plans": story.get("section_plans", [])}
     prog.update("building file", steps - 1, steps, "PowerPoint erstellen")
     build_deck_file(ctx, rid)
     with ctx.db.session() as s:
         d = s.query(Deck).filter_by(report_id=rid, version_no=ver).first()
         if d:
-            d.storyline = {"deck_title": story.get("deck_title"), "slides_per_section": per}
+            d.storyline = {"deck_title": story.get("deck_title"), "slides_per_section": per, "section_plans": story.get("section_plans", [])}
         r = get_report(s, rid)
         set_state(s, r, "DECK_REVIEW")
         log_event(s, rid, "deck_generated", version=ver)

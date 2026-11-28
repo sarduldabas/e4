@@ -24,6 +24,10 @@ class ArchSection(BaseModel):
     headline: str = ""
     claims: list[ArchClaim] = Field(default_factory=list)  # approved only
     open_points: list[str] = Field(default_factory=list)
+    role: str = ""  # the part the section plays in the story (analysis brief)
+    visual: str = ""  # what the analysis planner expects to carry it
+    open_questions: list[str] = Field(default_factory=list)  # questions of the section the analysis could not answer
+    has_images: bool = False  # pictures from the sources were chosen for this section
 
 
 class StorylineInput(BaseModel):
@@ -36,6 +40,14 @@ class StorylineInput(BaseModel):
     numbers: list[Number] = Field(default_factory=list)  # the figures a key-figure tile may show
     challenges: list[str] = Field(default_factory=list)  # open objections of the red team, short
     calc_ids: list[str] = Field(default_factory=list)
+    brief: dict = Field(default_factory=dict)  # case_type, core_question, working_answer, options, criteria, narrative (analysis brief)
+
+
+class SectionPlan(BaseModel):
+    key: str
+    slides: int = 1  # clamped to 1-3 in clean
+    lead: str = ""  # the message the section's slides must land, one sentence taken from its approved claims
+    visual: str = ""  # comparison | trend | share | table | timeline | kpis | image | text
 
 
 class StorylineOutput(BaseModel):
@@ -43,6 +55,7 @@ class StorylineOutput(BaseModel):
     summary: SlideSpecOut | None = None
     decision: SlideSpecOut | None = None
     slides_per_section: dict[str, int] = Field(default_factory=dict)
+    section_plans: list[SectionPlan] = Field(default_factory=list)
 
 
 class StorylineArchitect(BaseAgent[StorylineInput, StorylineOutput]):
@@ -66,6 +79,11 @@ slides they read first and the one they decide on, from the APPROVED claims of t
   at most 3 obvious ones without claim ids, and never new facts, figures or dates).
   If the claims do not support a recommendation, say in the callout what is needed to decide and list the open points as reasons - do not recommend.
 - "slides_per_section": for each section key how many slides it deserves (1-3): more where there is more to quantify or compare.
+- "section_plans": for each section {{"key", "slides" (1-3, as above), "lead" (the one message its slides must land, a sentence of at most 25 words from its approved claims, no new facts),
+  "visual" (comparison | trend | share | table | timeline | kpis | image | text: what carries the section; vary it across the deck, never the same for three sections in a row if
+  the content allows, and use "image" only where "has_images" is true and the picture shows the point)}}. The order of the sections is the order of the story.
+"brief" is the case: the summary's title answers "core_question"; the key messages follow the "narrative" beats that the claims support; "options" are named the same way everywhere.
+A section's "open_questions" are what the analysis could not answer: if one changes the decision, it belongs in the key messages or the next steps.
 Open objections ("challenges") belong in the key messages or next steps where they change the decision.
 {BLOCK_HELP}"""
 
@@ -90,7 +108,8 @@ Open objections ("challenges") belong in the key messages or next steps where th
             dblocks.append(Block(slot="bullets", type="bullets", items=reasons))
         return StorylineOutput(deck_title=clip(inp.topic, 120), summary=SlideSpecOut(layout="exec-summary", title=title, blocks=blocks),
                                decision=SlideSpecOut(layout="decision", title=pick(lang, "Beschlussvorschlag", "Proposed resolution"), blocks=dblocks),
-                               slides_per_section={s.key: 1 for s in inp.sections})
+                               slides_per_section={s.key: 1 for s in inp.sections},
+                               section_plans=[SectionPlan(key=s.key, slides=1, lead=clip(s.headline or (s.claims[0].text if s.claims else ""), 200), visual=s.visual) for s in inp.sections])
 
     def clean(self, inp: StorylineInput, out: StorylineOutput) -> StorylineOutput:
         claim_ids = {c.id for s in inp.sections for c in s.claims}
@@ -105,6 +124,15 @@ Open objections ("challenges") belong in the key messages or next steps where th
                 res[name] = sp.model_copy(update={"layout": layout, "blocks": blocks, "title": clip(sp.title, 150), "notes": clip(sp.notes, 900)})
         keys = {s.key for s in inp.sections}
         per = {k: max(1, min(3, int(v))) for k, v in out.slides_per_section.items() if k in keys}
+        plans, pseen = [], set()
+        for p in out.section_plans:
+            if p.key in keys and p.key not in pseen:
+                pseen.add(p.key)
+                per.setdefault(p.key, max(1, min(3, int(p.slides))))
+                vis = p.visual if p.visual in ("comparison", "trend", "share", "table", "timeline", "kpis", "image", "text") else ""
+                if vis == "image" and not next((s.has_images for s in inp.sections if s.key == p.key), False):
+                    vis = ""  # no picture was chosen for this section
+                plans.append(p.model_copy(update={"slides": per.get(p.key, 1), "lead": clip(p.lead, 220), "visual": vis}))
         fb = None if res.get("summary") and res.get("decision") else self.rules(inp)
         return StorylineOutput(deck_title=clip(out.deck_title or inp.topic, 140), summary=res.get("summary") or fb.summary, decision=res.get("decision") or fb.decision,
-                               slides_per_section={k: per.get(k, 1) for k in keys})
+                               slides_per_section={k: per.get(k, 1) for k in keys}, section_plans=plans)

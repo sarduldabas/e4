@@ -15,6 +15,9 @@ The front end only calls the backend; only the backend calls the agents; agents 
 - Whole workflow against the running services: `backend\.venv\Scripts\python.exe e2e\run_e2e.py --url http://localhost:8001`.
 - Front end: inside `committee-report-assistant/`: `npm run dev`, `npm run build`.
 
+## Analysis quality (do not weaken)
+The `analysis-planner` agent makes the brief (core question, working answer, per-section questions, analyses, visual) that every later stage reads; `services/frame.py` builds and stores it, `services/depth.py` is the code depth check. Keep both when changing the pipeline; tests: `backend/tests/test_analysis_brief.py`, `agents/tests/test_agents.py`.
+
 ## Rules
 - Never commit secrets. `agents/.env` holds the Foundry settings and is git-ignored. Do not print keys or tokens.
 - Do not invent endpoints, deployment names, tenant ids or URLs; ask the user.

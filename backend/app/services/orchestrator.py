@@ -370,6 +370,10 @@ class Orchestrator:
             get_report(s, rid)
             return [{"kind": e.kind, "payload": e.payload, "at": e.created_at.isoformat()} for e in s.query(Event).filter_by(report_id=rid).order_by(Event.created_at, Event.id).all()]
 
+    def analysis_brief(self, rid: str) -> dict:
+        with self.ctx.db.session() as s:
+            return {"brief": get_report(s, rid).analysis_brief, "quality": {d.section_key: d.quality for d in s.query(SectionDraft).filter_by(report_id=rid, version_no=get_report(s, rid).version_no).all()}}
+
     def research_plan(self, rid: str) -> dict:
         """What the research planner decided per round (strategy, needs, queries) and what each round found; web problems as notes."""
         with self.ctx.db.session() as s:

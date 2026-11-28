@@ -56,6 +56,7 @@ class Report(Base):
     use_web: Mapped[bool | None] = mapped_column(Boolean, default=True, nullable=True)  # web research is on for every report; the author may switch it off
     workspace: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # the front end's own autosaved state
     outline_notes: Mapped[str | None] = mapped_column(Text, nullable=True)  # the author's extra instructions for the structure of the report
+    analysis_brief: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # what the report must prove: case, core question, options, story, per-section questions / analyses / visual
     outline_info: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # how the template / previous report was read: reading, dropped parts, open points
     deck_style: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # colours, fonts and footer the author changed for the whole deck (core/slides/style.py)
     parent_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
@@ -198,6 +199,7 @@ class SectionDraft(Base):
     open_points: Mapped[list] = mapped_column(JSON, default=list)
     rounds: Mapped[int] = mapped_column(Integer, default=1)
     verified: Mapped[bool] = mapped_column(Boolean, default=False)
+    quality: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # depth check: questions answered or open, problems found, whether a deeper pass was made
 
 
 class Asset(Base):

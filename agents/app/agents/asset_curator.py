@@ -61,7 +61,8 @@ class AssetCurator(BaseAgent[AssetCuratorInput, AssetCuratorOutput]):
     system = """
 You choose visual material for the slides from a catalogue of ALL images, charts and tables found in the sources. Each candidate has been
 looked at already: "role", "description", "legibility", the analyst's advice "treatment" and "has_data" (the chart's numbers are known and will be redrawn natively).
-Decide: does it help a section tell its story to a committee? Choose at most "max_per_section" per section.
+Decide: does it help a section tell its story to a committee? Each section lists the "questions" it must answer: prefer pictures, charts and tables that help answer them. Choose at most
+"max_per_section" per section: this is a shortlist, the slide writer then uses a picture only if it fits the final message.
 Prefer: charts and diagrams that carry the section's message, tables that compare options, photos or screenshots that show the real object.
 Reject: treatment "discard", logos, decoration, low legibility (< 0.4), duplicates of one another (keep the clearest), anything unrelated to the topic, and web pictures
 whose rights are unclear unless they are the only way to show the subject. Give each choice a "caption" (short, factual, in the report language), a "score" 0..1 and a

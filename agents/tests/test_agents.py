@@ -37,7 +37,7 @@ class Scripted:
 
 def test_registry_has_the_pipeline_agents_with_unique_ids():
     reg = build_registry()
-    assert len(reg) == 19 and set(reg) == {
+    assert len(reg) == 20 and set(reg) == {"analysis-planner",
         "brief", "template-analyst", "interviewer", "source-planner", "source-screener", "web-researcher", "evidence-extractor",
         "asset-curator", "section-analyst", "verifier", "red-team", "slide-writer", "feedback-interpreter", "document-reader", "web-search", "storyline-architect", "slide-editor", "asset-analyst", "edit-planner"}
     for a in reg.values():
@@ -193,7 +193,7 @@ def test_http_envelope_and_validation():
     client = TestClient(create_app(Settings(agent_mode="rules")))
     agents = client.get("/v1/agents").json()
     assert {a["id"] for a in agents if a["status"] == "available"} >= {"brief", "verifier", "red-team", "feedback-interpreter"}
-    assert len(agents) == 19 and sum(a["id"] == "brief" for a in agents) == 1
+    assert len(agents) == 20 and sum(a["id"] == "brief" for a in agents) == 1
     r = client.post("/v1/agents/template-analyst/run", json={"lang": "en", "topic": "x"})
     body = r.json()
     assert r.status_code == 200 and body["mode"] == "rules" and len(body["output"]["sections"]) == 6
@@ -479,3 +479,98 @@ def test_sections_the_author_added_stay_even_if_the_model_forgets_them_and_autom
     out = TemplateAnalystOutput(sections=[OutlineSection(key="s", title="Management Summary"), OutlineSection(key="a", title="Ausgangslage"), OutlineSection(key="r", title="Risiken")])
     res = TemplateAnalyst().clean(inp, out)
     assert [s.title for s in res.sections] == ["Ausgangslage", "Marktanteile in China", "Risiken"] and any(d.title == "Management Summary" for d in res.dropped)
+
+
+# ------------------------------------------------------------------------------------------------ analysis brief and depth
+def _brief_input(**kw):
+    from app.agents.analysis_planner import AnalysisPlannerInput
+    base = dict(lang="de", topic="Dual Sourcing für Hochvolt-Batteriezellen", decision_requested="Freigabe von Option A für den zweiten Lieferanten",
+                sections=[PlanSection(key="options", title="Optionen und Kosten", required_inputs=["Kosten je Option"]), PlanSection(key="risks", title="Risiken und Gegenmaßnahmen"),
+                          PlanSection(key="timeline", title="Zeitplan und Meilensteine")])
+    return AnalysisPlannerInput(**{**base, **kw})
+
+
+def test_the_analysis_brief_without_a_model_still_frames_the_case_and_every_section():
+    from app.agents.analysis_planner import AnalysisPlanner
+    out = AgentRunner(None).run(AnalysisPlanner(), _brief_input()).output
+    assert out.case_type and out.core_question.startswith("Freigabe") and len(out.narrative) >= 3
+    by = {f.key: f for f in out.sections}
+    assert set(by) == {"options", "risks", "timeline"} and by["options"].visual == "comparison" and by["timeline"].visual == "timeline" and by["risks"].visual == "table"
+    assert by["options"].analyses and by["options"].questions and by["risks"].challenges
+
+
+def test_the_analysis_brief_from_the_model_is_cleaned_and_never_loses_a_section():
+    from app.agents.analysis_planner import AnalysisPlanner
+    model = {"case_type": "nonsense", "core_question": "Soll Option A beauftragt werden?", "working_answer": "Option A ist über fünf Jahre am günstigsten.", "options": ["Option A", "Option B", " "],
+             "criteria": ["Kosten", "Risiko"], "narrative": ["Antwort", "Warum jetzt"],
+             "sections": [{"key": "options", "role": "Vergleich", "questions": ["Was kostet jede Option über fünf Jahre?", ""], "analyses": ["Differenz in %"], "visual": "comparison", "data": "rich", "gaps": []},
+                          {"key": "ghost", "questions": ["Gibt es nicht"]}]}
+    out = AgentRunner(Scripted(model)).run(AnalysisPlanner(), _brief_input()).output
+    assert out.case_type in ("investment-approval", "supplier-award", "make-or-buy", "other") and out.core_question.startswith("Soll Option A")  # an unknown type is derived again
+    assert [f.key for f in out.sections] == ["options", "risks", "timeline"] and out.options == ["Option A", "Option B"]
+    assert out.sections[0].questions == ["Was kostet jede Option über fünf Jahre?"] and out.sections[0].data == "unknown"  # "data" is only judged in refine mode
+    assert out.sections[1].questions  # a section the model forgot gets its default frame
+
+
+def test_refining_the_brief_judges_how_well_the_material_answers_each_section():
+    from app.agents.analysis_planner import AnalysisPlanner
+    cov = [Coverage(section_key="options", evidence=12, numbers=6), Coverage(section_key="risks", evidence=2, missing=["Eintrittswahrscheinlichkeit der Risiken"]), Coverage(section_key="timeline", evidence=0)]
+    out = AgentRunner(None).run(AnalysisPlanner(), _brief_input(mode="refine", coverage=cov)).output
+    by = {f.key: f for f in out.sections}
+    assert (by["options"].data, by["risks"].data, by["timeline"].data) == ("rich", "thin", "none") and by["risks"].gaps == ["Eintrittswahrscheinlichkeit der Risiken"]
+
+
+def test_the_analyst_must_back_every_answer_with_a_claim_and_unanswered_questions_stay_open():
+    sec = AnalystSection(key="options", title="Optionen", questions=["Was kostet Option A?", "Was kostet Option B?"])
+    ev = [EvidenceRef(id="e1", statement="Option A kostet 12 Mio €.", value=12, unit="Mio €")]
+    model = {"headline": "A kostet 12 Mio €", "claims": [{"id": "k1", "text": "Option A kostet 12 Mio €.", "evidence_ids": ["e1"]}],
+             "answers": [{"question_id": "q1", "status": "answered", "claim_ids": ["k1"]}, {"question_id": "q2", "status": "answered", "claim_ids": ["k9"]}, {"question_id": "q7", "status": "answered", "claim_ids": ["k1"]}]}
+    out = AgentRunner(Scripted(model)).run(SectionAnalyst(), SectionAnalystInput(section=sec, evidence=ev)).output
+    assert [(a.question_id, a.status, a.claim_ids) for a in out.answers] == [("q1", "answered", ["k1"]), ("q2", "open", [])]  # no claim behind it: open; unknown question id: dropped
+
+
+def test_the_case_and_the_sections_questions_reach_the_analyst_and_the_extractor():
+    sec = AnalystSection(key="options", title="Optionen", questions=["Was kostet Option A?"], analyses=["Differenz in %"], visual="comparison")
+    sc = Scripted({"headline": "x", "claims": [], "charts": []})
+    AgentRunner(sc).run(SectionAnalyst(), SectionAnalystInput(section=sec, brief={"core_question": "Soll A beauftragt werden?", "options": ["A", "B"]}))
+    assert "Soll A beauftragt werden?" in sc.calls[0][1] and "Was kostet Option A?" in sc.calls[0][1] and "answers" in sc.calls[0][0]
+    ex = EvidenceExtractor().rules(EvidenceExtractorInput(sections=[PlanSection(key="s", title="Kapitel", questions=["Wie hoch sind die Werkskosten in Zwickau?"])],
+                                                          document_id="d", chunks=[Chunk(locator="S. 1", text="Die Werkskosten in Zwickau betragen 4,2 Mio €.")]))
+    assert ex.items and ex.items[0].section_key == "s"  # a sentence that answers a question is found even if the title does not match
+
+
+def test_the_red_team_asks_the_questions_the_brief_expects_when_the_draft_does_not_answer_them():
+    d = DraftSection(key="options", title="Optionen", claims=[Claim(id="k1", text="Option A kostet 12 Mio €.", evidence_ids=["e1"])])
+    out = RedTeam().rules(RedTeamInput(sections=[d], decision_requested="Option A", expected_questions=["Wie empfindlich ist das Ergebnis bei einem Lieferverzug von drei Monaten?", "Option A kostet wie viel?"]))
+    texts = [c.text for c in out.challenges if c.kind == "question"]
+    assert any("Lieferverzug" in t for t in texts) and not any(t.startswith("Option A kostet wie viel") for t in texts)
+
+
+def test_the_storyline_plans_each_section_and_never_promises_a_picture_that_was_not_chosen():
+    from app.agents.storyline_architect import ArchClaim, ArchSection, StorylineArchitect, StorylineInput
+    secs = [ArchSection(key="a", title="A", claims=[ArchClaim(id="k1", text="x")], has_images=True), ArchSection(key="b", title="B", claims=[ArchClaim(id="k2", text="y")], has_images=False)]
+    model = {"deck_title": "T", "section_plans": [{"key": "a", "slides": 2, "lead": "Option A ist am günstigsten", "visual": "image"}, {"key": "b", "slides": 5, "lead": "Risiken", "visual": "image"},
+                                                 {"key": "zz", "slides": 1, "visual": "text"}]}
+    out = AgentRunner(Scripted(model)).run(StorylineArchitect(), StorylineInput(sections=secs)).output
+    plans = {p.key: p for p in out.section_plans}
+    assert set(plans) == {"a", "b"} and plans["a"].visual == "image" and plans["b"].visual == "" and out.slides_per_section["a"] == 2
+
+
+def _pic(i="a1", **kw):
+    from app.agents.slide_writer import SlideAsset
+    return SlideAsset(id=i, kind="image", caption="Montagelinie Werk Zwickau", description="Foto der Montagelinie", role="photo", source="Präsentation Werk", **kw)
+
+
+def test_without_a_model_the_slide_writer_still_places_a_chosen_picture_and_uses_it_once():
+    sec = SlideSection(key="plant", title="Werk", headline="Das Werk ist bereit", claims=[Claim(id=f"k{n}", text=f"Aussage {n} zum Werk.", evidence_ids=["e1"]) for n in range(1, 5)], assets=[_pic()])
+    out = SlideWriter().rules(SlideWriterInput(section=sec, storyline={"slides": 2}))
+    imgs = [b for sl in out.slides for b in sl.blocks if b.type == "image"]
+    assert len(imgs) == 1 and imgs[0].asset_id == "a1" and any(sl.layout == "image-text" for sl in out.slides)
+
+
+def test_a_model_that_uses_a_picture_twice_or_an_unknown_picture_gets_it_only_once():
+    sec = SlideSection(key="plant", title="Werk", headline="h", claims=[Claim(id="k1", text="Das Werk ist bereit.", evidence_ids=["e1"])], assets=[_pic()])
+    sl = lambda aid: {"layout": "image-text", "title": "Das Werk ist bereit", "blocks": [{"slot": "image", "type": "image", "asset_id": aid, "caption": "Linie"},
+                                                                                  {"slot": "bullets", "type": "bullets", "items": [{"text": "Das Werk ist bereit.", "claim_ids": ["k1"]}]}]}
+    out = AgentRunner(Scripted({"slides": [sl("a1"), sl("a1"), sl("zzz")]})).run(SlideWriter(), SlideWriterInput(section=sec)).output
+    assert sum(1 for s in out.slides for b in s.blocks if b.type == "image") == 1

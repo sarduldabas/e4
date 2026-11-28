@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from ..core.calc import CalcError, evaluate
 from ..models import Calculation, Claim, Evidence, Flag, SectionDraft
+from . import depth, frame as frame_svc
 from .outline import section_instructions
 from .ctx import (Context, calc_payload, claim_payload, current_claims, draft_of, evidence_refs, get_report, log_event, outline, set_state)
 from .jobs import Progress
@@ -24,6 +25,9 @@ def run_analyse(ctx: Context, rid: str, prog: Progress, only: list[str] | None =
         base = {"lang": r.lang, "topic": r.topic or r.title, "committee": r.committee or None, "decision_requested": r.decision_requested or "", "description": r.description or "",
                 "outline": [o.title for o in outline(s, rid)]}
         secs = [{"key": o.key, "title": o.title, "purpose": o.purpose, "required_inputs": o.required_inputs} for o in outline(s, rid) if not only or o.key in only]
+        brief = r.analysis_brief  # what the report must prove; each section is written to answer its questions
+        base["brief"] = frame_svc.case_brief(brief)
+        secs = frame_svc.enrich(secs, brief)
         standing = section_instructions(s, rid)  # what the template / previous report and the author say about each section
     merged = {k: " ".join(x for x in ((instructions or {}).get(k), standing.get(k)) if x) for k in {*standing, *(instructions or {})}}
     index = Index(load_passages(ctx, rid))  # the original text of every source, searchable; each section reads what matters to it
@@ -61,7 +65,7 @@ def analyse_section(ctx: Context, rid: str, ver: int, base: dict, sec: dict, ins
         ev = evidence_refs(s, rid, sec["key"], limit=120)
     ev_by_id = {e["id"]: e for e in ev}
     passages = section_passages(ctx, index, base, sec, instruction)
-    asec = {"key": sec["key"], "title": sec["title"], "purpose": sec.get("purpose", ""), "required_inputs": sec.get("required_inputs", [])}
+    asec = {"key": sec["key"], "title": sec["title"], "purpose": sec.get("purpose", ""), "required_inputs": sec.get("required_inputs", []), **{k: sec[k] for k in frame_svc.FRAME_KEYS if sec.get(k)}}
 
     # plan -> calculate in code
     calcs: list[dict] = []
@@ -80,7 +84,8 @@ def analyse_section(ctx: Context, rid: str, ver: int, base: dict, sec: dict, ins
     max_rounds = max(1, ctx.settings.max_analysis_rounds)
     write_in = {**base, "mode": "write", "section": asec, "evidence": ev, "calculations": calcs, "instruction": instruction, "round": 1}
     write_in["passages"] = passages
-    draft = ctx.runner.run("section-analyst", write_in, report_id=rid)
+    env = ctx.runner.run_env("section-analyst", write_in, report_id=rid)
+    draft, agent_mode = env["output"], env.get("mode")
     draft = _take_new_evidence(ctx, rid, sec["key"], draft, ev, ev_by_id, passages)
     rounds, check = 1, None
     while True:
@@ -93,6 +98,24 @@ def analyse_section(ctx: Context, rid: str, ver: int, base: dict, sec: dict, ins
         issues = [{"claim_id": c["claim_id"], "severity": c["severity"], "message": "; ".join(c["issues"]) + (f" Vorschlag: {c['fix']}" if c.get("fix") else "")} for c in problems]
         draft = ctx.runner.run("section-analyst", {**write_in, "evidence": ev, "previous_claims": draft["claims"], "issues": issues, "round": rounds}, report_id=rid)
         draft = _take_new_evidence(ctx, rid, sec["key"], draft, ev, ev_by_id, passages)
+
+    # depth: is the section worth reading? Unanswered questions, no comparison, no figure in the headline, no chart where one was planned go back to the analyst once.
+    lang = base["lang"]
+    probs = depth.problems(lang, draft, ev, calcs, asec)
+    deepened = False
+    if probs and agent_mode == "llm" and not instruction:
+        issues = [{"claim_id": None, "severity": "warning", "message": p} for p in probs]
+        better = ctx.runner.run("section-analyst", {**write_in, "evidence": ev, "previous_claims": draft["claims"], "issues": issues, "round": rounds + 1}, report_id=rid)
+        better = _take_new_evidence(ctx, rid, sec["key"], better, ev, ev_by_id, passages)
+        if better["claims"]:
+            check2 = ctx.runner.run("verifier", {"lang": lang, "section_key": sec["key"], "section_title": sec["title"], "headline": better["headline"], "claims": better["claims"],
+                                                 "evidence": ev, "calculations": calcs}, report_id=rid)
+            worse = sum(c["severity"] == "blocker" for c in check2["checks"]) > sum(c["severity"] == "blocker" for c in check["checks"])
+            if not worse:  # the deeper version only replaces the first if it is no less well supported
+                draft, check, deepened, rounds = better, check2, True, rounds + 1
+                probs = depth.problems(lang, draft, ev, calcs, asec)
+    quality = {"problems": probs, "deepened": deepened, "questions": depth.questions_of(asec, draft)}
+    draft = {**draft, "open_points": [*draft["open_points"], *depth.open_points_from(lang, draft, asec)][:10]}
 
     # persist (replaces an earlier run of the same section and version)
     checks = {c["claim_id"]: c for c in check["checks"]}
@@ -132,7 +155,7 @@ def analyse_section(ctx: Context, rid: str, ver: int, base: dict, sec: dict, ins
             if all(any(_close(v, a) for a in allowed) for v in ch["values"]):  # a number on a chart must be a number from the ledger
                 charts.append({**ch, "calc_ids": [calc_id[i] for i in ch["calc_ids"] if i in calc_id], "claim_ids": [claim_id[i] for i in ch["claim_ids"] if i in claim_id]})
         blockers = any(c["severity"] == "blocker" for c in check["checks"])
-        s.add(SectionDraft(report_id=rid, section_key=sec["key"], version_no=ver, headline=draft["headline"], charts=charts, open_points=draft["open_points"], rounds=rounds, verified=not blockers))
+        s.add(SectionDraft(report_id=rid, section_key=sec["key"], version_no=ver, headline=draft["headline"], charts=charts, open_points=draft["open_points"], rounds=rounds, verified=not blockers, quality=quality))
 
 
 def _take_new_evidence(ctx: Context, rid: str, section_key: str, draft: dict, ev: list[dict], ev_by_id: dict, passages: list[dict]) -> dict:
@@ -182,7 +205,9 @@ def run_red_team(ctx: Context, rid: str, ver: int, base: dict) -> None:
             claims = [claim_payload(c) for c in current_claims(s, rid, ver, o.key) if c.status != "rejected"]
             sections.append({"key": o.key, "title": o.title, "headline": d.headline if d else "", "claims": claims, "open_points": d.open_points if d else [], "verified": d.verified if d else True})
         decision = r.decision_requested
-    out = ctx.runner.run("red-team", {"lang": base["lang"], "topic": base["topic"], "committee": base["committee"], "decision_requested": decision, "sections": sections}, report_id=rid)
+        brief = r.analysis_brief or {}
+    out = ctx.runner.run("red-team", {"lang": base["lang"], "topic": base["topic"], "committee": base["committee"], "decision_requested": decision, "sections": sections,
+                                      "core_question": brief.get("core_question", ""), "expected_questions": frame_svc.expected_questions(brief)}, report_id=rid)
     with ctx.db.session() as s:
         for f in s.query(Flag).filter_by(report_id=rid, origin="red_team", version_no=ver).all():
             s.delete(f)

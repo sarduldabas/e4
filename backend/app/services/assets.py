@@ -186,7 +186,7 @@ def curate(ctx: Context, rid: str, base: dict, sections: list[dict]) -> int:
                 a.chosen, a.section_key = False, None
     if not cand:
         return 0
-    out = ctx.runner.run("asset-curator", {**base, "sections": sections, "candidates": cand, "max_per_section": 2}, report_id=rid)
+    out = ctx.runner.run("asset-curator", {**base, "sections": sections, "candidates": cand, "max_per_section": 3}, report_id=rid)
     n = 0
     with ctx.db.session() as s:
         for ch in out["chosen"]:
