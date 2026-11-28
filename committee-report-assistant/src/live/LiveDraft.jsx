@@ -98,6 +98,7 @@ function Editor({ rid, c, reload, layouts, lang, toast }) {
   const [busy, run] = useAction(toast);
   const [thread, addMsg, updateMsg] = useThread();
   const drag = useRef(null);
+  const pendingAsk = useRef(null);
   const job = c.job;
   const working = !!job && ['queued', 'running'].includes(job.status);
   const editable = c.state === 'DECK_REVIEW' && !working;
@@ -114,6 +115,31 @@ function Editor({ rid, c, reload, layouts, lang, toast }) {
   const patchLocal = (id, fn) => setDeck((d) => ({ ...d, slides: d.slides.map((s) => (s.id === id ? fn(s) : s)) }));
   useEffect(() => { if (scope === 'section' && slide && isSystem(slide)) setScope('slide'); }, [scope, slide]);
 
+  const manualNote = (r) => ((r.manual || []).length ? [t('Reordering: drag the slides in the list on the left.')] : []);
+  // One click takes back everything one request changed (slides, looks, order, sections written again).
+  const undoAiFor = (msgId) => () => run('undoai', async () => {
+    await api.undoAsk(rid);
+    updateMsg(msgId, { undo: null, undone: true });
+    await Promise.all([load(true), reload()]);
+  });
+  const answerOf = (r, msgId) => {
+    const notes = [...(r.needs || []), ...(r.warnings || []), ...(r.notes || []), ...manualNote(r)];
+    const reply = r.summary || (r.changed ? t('Done.') : (r.needs || [])[0] || t('Nothing was changed.'));
+    return { pending: false, tone: r.changed ? 'ok' : 'warn', reply, notes: notes.filter((n) => n !== reply), undo: r.changed ? undoAiFor(msgId) : null };
+  };
+  // A request that runs as a job answers in the conversation when the job has finished.
+  useEffect(() => {
+    const p = pendingAsk.current;
+    if (!p || !job || job.id !== p.jobId || ['queued', 'running'].includes(job.status)) return;
+    pendingAsk.current = null;
+    if (job.status === 'done') {
+      updateMsg(p.msgId, answerOf(job.progress?.result || { changed: true }, p.msgId));
+    } else {
+      updateMsg(p.msgId, { pending: false, tone: 'warn', reply: t('This did not work: {e}', { e: job.error || '' }), undo: null });
+    }
+    load(true);
+  }, [job?.id, job?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+
   if (!deck || !layouts) return <div className="lv-stage"><p className="muted"><Spin /> {t('Loading…')}</p></div>;
 
   const edit = (spec) => {
@@ -124,29 +150,21 @@ function Editor({ rid, c, reload, layouts, lang, toast }) {
       setResult((x) => ({ ...x, [slide.id]: { ...(x[slide.id] || {}), warnings: r.warnings } }));
     }).then(() => load(true));
   };
-  const manualNote = (r) => ((r.manual || []).length ? [t('Reordering: drag the slides in the list on the left.')] : []);
-  const undoSlideFor = (slideId, msgId) => () => run('undo', async () => {
-    const r = await api.undoSlide(rid, slideId);
-    patchLocal(slideId, (s) => ({ ...s, spec: r.spec, title: r.spec.title }));
-    updateMsg(msgId, { undo: null, undone: true });
-    await load(true);
-  });
   const ask = (q) => {
     const sl = slide;
     const id = addMsg({ text: q, tag: scopeLabel[scope], pending: true });
     return run('ask', async () => {
       try {
         const r = await api.ask(rid, { text: q, scope, slide_id: sl?.id || null, section_key: sl && !isSystem(sl) ? sl.section_key : null });
-        if (r.mode === 'slide') {
-          patchLocal(sl.id, (x) => ({ ...x, spec: r.spec, title: r.spec.title, can_undo: r.changed || x.can_undo }));
-          const reply = r.summary || (r.changed ? t('Done.') : (r.needs || [])[0] || t('Nothing was changed.'));
-          updateMsg(id, { pending: false, tone: r.changed ? 'ok' : 'warn', reply, notes: [...(r.needs || []), ...(r.warnings || [])].filter((n) => n !== reply), undo: r.changed ? undoSlideFor(sl.id, id) : null });
+        if (r.mode === 'done' || r.mode === 'slide') {
+          updateMsg(id, answerOf(r, id));
           await load(true);
         } else if (r.mode === 'job') {
-          updateMsg(id, { pending: false, reply: t('Working on: {s}', { s: r.sections.join(', ') }), notes: manualNote(r) });
+          pendingAsk.current = { jobId: r.job_id, msgId: id };
+          updateMsg(id, { pending: false, reply: t('Working on: {s}', { s: (r.sections || []).join(', ') }), notes: (r.notes || []) });
           await reload();
         } else {
-          updateMsg(id, { pending: false, tone: 'warn', reply: r.clarification || t('Nothing was changed. Say which slide or section you mean.'), notes: manualNote(r) });
+          updateMsg(id, { pending: false, tone: 'warn', reply: r.error || r.clarification || t('Nothing was changed. Say which slide or section you mean.'), notes: [...(r.notes || []), ...manualNote(r)] });
         }
       } catch (e) {
         updateMsg(id, { pending: false, tone: 'warn', reply: errText(e) });
@@ -230,7 +248,7 @@ function Editor({ rid, c, reload, layouts, lang, toast }) {
             disabled={!editable || (scope === 'slide' && slide.locked)}
             disabledNote={!editable ? t('The draft is being updated; Ask AI is back in a moment.') : scope === 'slide' && slide.locked ? t('This slide is generated from the others; ask on the section or the whole deck instead.') : null}
             restore={deck.ai_undo ? { label: deck.ai_undo.label, onUndo: undoAi } : null}
-            placeholder={scope === 'slide' ? t('e.g. “Make the three figures easier to compare and cut the second bullet”') : scope === 'section' ? t('e.g. “Go into more detail on the risks and name the cost per option”') : t('e.g. “Shorter overall, for senior management, with more focus on the decision”')}
+            placeholder={scope === 'slide' ? t('e.g. “Elaborate this a little more”, “Turn the table into a bar chart”, “Make the headline green”') : scope === 'section' ? t('e.g. “Add a chart to every slide that has figures”, “Go into more detail on the risks”') : t('e.g. “All headlines green”, “Remove the footer from all slides”, “Shorter overall, for senior management”')}
           />
 
           <section className="card pad">

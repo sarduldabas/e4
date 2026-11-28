@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import copy
 
-from ..core.slides import build_pptx, claim_ids_of, merge, normalise, numbers_not_in, pack_plan, parse_numbers, scrub, theme_of
-from ..core.slides.spec import block_numbers
+from ..core.slides import build_pptx, claim_ids_of, clean_style, merge, normalise, numbers_not_in, pack_plan, parse_numbers, scrub, theme_of
+from ..core.slides.spec import bad_numbers, block_numbers
 from . import assets as assets_svc
 from ..models import Asset, Calculation, Claim, Deck, DeckSnapshot, Evidence, FileRow, Flag, Report, SectionDraft, Slide, Source
 from .ctx import Context, NotFound, StateError, current_claims, draft_of, get_report, log_event, outline, require_state
@@ -120,6 +120,8 @@ def refresh_system_slides(ctx: Context, rid: str) -> None:
             if row is None:
                 put(s, rid, ver, key, 0, spec)
             elif not row.user_edited:  # an edited title slide is the author's
+                if (row.spec or {}).get("style"):  # a look chosen for this slide stays
+                    spec = {**spec, "style": row.spec["style"]}
                 bullets, chart, assets = legacy(spec)
                 row.spec, row.title, row.bullets, row.chart, row.asset_ids, row.layout, row.kind = spec, spec["title"][:300], bullets, chart, assets, spec["layout"], spec.get("kind", "content")
 
@@ -171,7 +173,9 @@ def deck_specs(ctx: Context, rid: str) -> tuple[list[dict], dict[str, bytes], by
 def build_deck_file(ctx: Context, rid: str) -> dict:
     refresh_system_slides(ctx, rid)
     specs, images, tpl, lang = deck_specs(ctx, rid)
-    data = build_pptx(specs, template=tpl, lang=lang, images=images)
+    with ctx.db.session() as s:
+        style = clean_style(get_report(s, rid).deck_style)
+    data = build_pptx(specs, template=tpl, lang=lang, images=images, style=style)
     with ctx.db.session() as s:
         r = get_report(s, rid)
         ver = r.version_no
@@ -242,7 +246,7 @@ def deck_view(ctx: Context, rid: str) -> dict:
                            "claims": [_claim_view(led.claims[cid], led, lang) for cid in ids if cid in led.claims],
                            "attention": sum(1 for f in flags if f.claim_id in ids and f.severity in ("blocker", "warning"))})
         undo = s.query(DeckSnapshot).filter_by(report_id=rid).order_by(DeckSnapshot.created_at.desc()).first()
-        return {"version": r.version, "state": r.state, "has_file": bool(d), "slides": slides, "theme": theme_of(ctx.store.get(tpl.key) if tpl else None),
+        return {"version": r.version, "state": r.state, "has_file": bool(d), "slides": slides, "theme": theme_of(ctx.store.get(tpl.key) if tpl else None, r.deck_style), "style": clean_style(r.deck_style),
                 "template": tpl.name if tpl else None, "attention": attention(s, rid, ver, slides, titles), "export": {"slides": len(groups), "shared": sum(1 for g in groups if len(g) > 1)},
                 "ai_undo": {"label": undo.label} if undo else None}
 
@@ -300,44 +304,94 @@ def patch_slide(ctx: Context, rid: str, sid: str, *, title: str | None = None, b
     return {"id": sid, "warnings": warnings, "spec": new}
 
 
-def revise_slide(ctx: Context, rid: str, sid: str, instruction: str) -> dict:
-    """A reviewer's comment on one slide, carried out by the slide-editor agent and checked against the ledger."""
+def _editor_payload(s, r: Report, led: Ledger, instruction: str, spec: dict, key: str, *, sid: str | None, all_claims: bool, position: str) -> dict:
+    lang, ver = r.lang, r.version_no
+    approved = current_claims(s, r.id, ver, None if (all_claims or key.startswith("_")) else key, ("approved",))
+    d = draft_of(s, r.id, key, ver) if not key.startswith("_") else None
+    charts = d.charts if d else []
+    assets = assets_svc.slide_assets(s, r.id, key) if not key.startswith("_") else []
+    titles = [y.title for y in ordered(s, r.id, ver) if y.id != sid][:30]
+    return {"lang": lang, "topic": r.topic or r.title, "slide": spec, "instruction": instruction.strip()[:2000], "position": position,
+            "claims": [{"id": c.id, "text": c.text, "kind": c.kind} for c in approved[:150]],
+            "numbers": section_numbers(approved, led.ev, led.calcs, lang, limit=80 if all_claims else 40),
+            "charts": charts, "assets": [{"id": a.id, "kind": a.kind, "caption": a.caption, "table": a.table} for a in assets], "other_titles": titles}
+
+
+def _checked(led: Ledger, out_slide: dict, kind: str, lang: str, allowed: list[float], before: dict | None = None) -> tuple[dict, list[str], list[str]]:
+    """A slide the editor returned, made valid: sources written, figures that are not in the evidence removed (a title or subtitle with such a figure keeps its old text).
+    Returns (spec, warnings, removed)."""
+    new, warnings = finish(led, {**out_slide, "kind": kind}, lang)
+    new, removed = scrub(new, allowed, lang)
+    for field in ("title", "subtitle"):
+        bad = bad_numbers(new.get(field, ""), allowed) if field in new else []
+        if bad:
+            removed.append(f"{', '.join(bad)}: {field}")
+            new[field] = (before or {}).get(field, "")
+    new, _ = finish(led, {**new, "kind": kind}, lang)
+    return new, warnings, removed
+
+
+def compute_revision(ctx: Context, rid: str, instruction: str, *, sid: str | None = None, spec: dict | None = None, section_key: str | None = None,
+                     all_claims: bool = False, position: str = "") -> dict:
+    """Carries out an instruction on one slide (an existing one, or a placeholder for a new one) with the slide-editor agent and checks the result against the
+    ledger. Writes nothing: returns {before, new, extras, summary, needs, warnings, mode, changed}. Safe to run for several slides at once."""
     with ctx.db.session() as s:
         r = get_report(s, rid)
-        require_state(r, "DECK_REVIEW")
-        x = _slide(s, rid, sid, r.version_no)
-        if x.kind in LOCKED_KINDS:
-            raise StateError("this slide is generated from the other slides and can not be edited")
-        lang, ver, key = r.lang, r.version_no, x.section_key
+        lang, ver = r.lang, r.version_no
         led = Ledger(s, rid, ver)
-        approved = [c for c in current_claims(s, rid, ver, None if key.startswith("_") else key, ("approved",))]
-        d = draft_of(s, rid, key, ver) if not key.startswith("_") else None
-        charts = d.charts if d else []
-        assets = assets_svc.slide_assets(s, rid, key) if not key.startswith("_") else []
-        titles = [y.title for y in ordered(s, rid, ver) if y.id != sid][:30]
-        payload = {"lang": lang, "topic": r.topic or r.title, "slide": x.spec, "instruction": instruction.strip()[:2000],
-                   "claims": [{"id": c.id, "text": c.text, "kind": c.kind} for c in approved], "numbers": section_numbers(approved, led.ev, led.calcs, lang),
-                   "charts": charts, "assets": [{"id": a.id, "kind": a.kind, "caption": a.caption, "table": a.table} for a in assets], "other_titles": titles}
-        before = copy.deepcopy(x.spec)
-    env = ctx.runner.run_env("slide-editor", payload, report_id=rid)
+        if sid:
+            x = _slide(s, rid, sid, ver)
+            if x.kind in LOCKED_KINDS:
+                raise StateError("this slide is generated from the other slides and can not be edited")
+            before, kind, key = copy.deepcopy(x.spec) if x.spec else normalise({"layout": "bullets", "title": x.title, "blocks": []}, lang)[0], x.kind, x.section_key
+        else:
+            before, kind, key = copy.deepcopy(spec), "content", section_key or ""
+        payload = _editor_payload(s, r, led, instruction, before, key, sid=sid, all_claims=all_claims, position=position)
+        allowed = allowed_numbers(list(led.claims.values()), led.ev, led.calcs) + parse_numbers(instruction) + [v for b in before["blocks"] for v in block_numbers(b)]
+    env = _run_editor(ctx, rid, payload)
     out = env["output"]
     with ctx.db.session() as s:
+        led = Ledger(s, rid, get_report(s, rid).version_no)
+        new, warnings, removed = _checked(led, out["slide"], kind, lang, allowed, before)
+        keep_style = before.get("style")
+        if removed and env.get("mode") == "llm":  # figures that are not in the evidence: one more try, with the list
+            env2 = _run_editor(ctx, rid, {**payload, "problems": [(_t(lang, "Diese Zahlen stehen in keinem Beleg und wurden entfernt: ", "These figures are in no evidence and were removed: ") + "; ".join(removed[:6])) +
+                                                                  _t(lang, ". Verwende nur Zahlen aus „numbers“, „charts“, „claims“, der Folie oder der Anweisung.", ". Use only figures from \"numbers\", \"charts\", \"claims\", the slide or the instruction.")]})
+            new2, warnings2, removed2 = _checked(led, env2["output"]["slide"], kind, lang, allowed, before)
+            if len(removed2) < len(removed):
+                env, out, new, warnings, removed = env2, env2["output"], new2, warnings2, removed2
+        extras = []
+        for ex in out.get("extra_slides", [])[:2]:
+            e, _, _ = _checked(led, ex, "content", lang, allowed, None)
+            extras.append(e)
+    if keep_style:  # the look of the slide is not the editor's to change
+        new["style"] = keep_style
+        extras = [{**e, "style": keep_style} for e in extras]
+    needs = list(out.get("needs", [])) + [_t(lang, f"Nicht übernommen (Zahl nicht in den Belegen): {m}", f"Not applied (number not in the evidence): {m}") for m in removed]
+    return {"before": before, "new": new, "extras": extras, "summary": out.get("summary", ""), "needs": needs, "warnings": warnings, "mode": env.get("mode"), "changed": new != before or bool(extras)}
+
+
+def _run_editor(ctx: Context, rid: str, payload: dict) -> dict:
+    """The slide-editor agent; a failed call (network, timeout, an answer that is not usable) is tried once more."""
+    try:
+        return ctx.runner.run_env("slide-editor", payload, report_id=rid)
+    except Exception:  # noqa: BLE001
+        return ctx.runner.run_env("slide-editor", payload, report_id=rid)
+
+
+def revise_slide(ctx: Context, rid: str, sid: str, instruction: str) -> dict:
+    """A reviewer's comment on one slide, carried out by the slide-editor agent and checked against the ledger (kept for flags and the older endpoint)."""
+    rev = compute_revision(ctx, rid, instruction, sid=sid)
+    with ctx.db.session() as s:
         r = get_report(s, rid)
-        led = Ledger(s, rid, r.version_no)
         x = _slide(s, rid, sid, r.version_no)
-        new, warnings = finish(led, {**out["slide"], "kind": x.kind}, lang)
-        allowed = allowed_numbers(list(led.claims.values()), led.ev, led.calcs) + parse_numbers(instruction) + [v for b in before["blocks"] for v in block_numbers(b)]
-        new, removed = scrub(new, allowed, lang)
-        new, _ = finish(led, {**new, "kind": x.kind}, lang)
-        needs = list(out.get("needs", [])) + [_t(lang, f"Nicht übernommen (Zahl nicht in den Belegen): {m}", f"Not applied (number not in the evidence): {m}") for m in removed]
-        changed = new != before
-        if changed:
+        if rev["changed"]:
             _push(x)
-            _apply(x, new)
-            log_event(s, rid, "slide_revised", slide=sid, mode=env.get("mode"), instruction=instruction[:200])
-    if changed:
+            _apply(x, rev["new"])
+            log_event(s, rid, "slide_revised", slide=sid, mode=rev["mode"], instruction=instruction[:200])
+    if rev["changed"]:
         build_deck_file(ctx, rid)
-    return {"id": sid, "changed": changed, "summary": out.get("summary", ""), "needs": needs, "mode": env.get("mode"), "spec": new, "warnings": warnings}
+    return {"id": sid, "changed": rev["changed"], "summary": rev["summary"], "needs": rev["needs"], "mode": rev["mode"], "spec": rev["new"], "warnings": rev["warnings"]}
 
 
 def undo_slide(ctx: Context, rid: str, sid: str) -> dict:
@@ -357,31 +411,37 @@ def undo_slide(ctx: Context, rid: str, sid: str) -> dict:
     return {"id": sid, "spec": prev}
 
 
+def insert_after(s, rid: str, ver: int, after: str | None, spec: dict, *, section_key: str | None = None) -> Slide:
+    """A new content slide after the slide `after` (in its section; or at the end of the last section). Positions of the later slides move up."""
+    rows = ordered(s, rid, ver)
+    ref = next((y for y in rows if y.id == after), None)
+    key = ref.section_key if ref and not ref.section_key.startswith("_") else (section_key or next((y.section_key for y in reversed(rows) if not y.section_key.startswith("_")), None))
+    if not key:
+        raise StateError("there is no section to add the slide to")
+    pos = (ref.position + 1) if ref and ref.section_key == key else 10_000
+    for y in rows:
+        if y.section_key == key and y.position >= pos:
+            y.position += 1
+    row = put(s, rid, ver, key, pos, spec, user_edited=True)
+    s.flush()
+    return row
+
+
 def add_slide(ctx: Context, rid: str, after: str | None, layout: str) -> dict:
     with ctx.db.session() as s:
         r = get_report(s, rid)
         require_state(r, "DECK_REVIEW")
         ver, lang = r.version_no, r.lang
-        rows = ordered(s, rid, ver)
-        ref = next((y for y in rows if y.id == after), None)
-        key = ref.section_key if ref and not ref.section_key.startswith("_") else (next((y.section_key for y in reversed(rows) if not y.section_key.startswith("_")), None))
-        if not key:
-            raise StateError("there is no section to add the slide to")
-        pos = (ref.position + 1) if ref and ref.section_key == key else 10_000
-        for y in rows:
-            if y.section_key == key and y.position >= pos:
-                y.position += 1
         led = Ledger(s, rid, ver)
         spec, _ = finish(led, {"layout": layout, "title": _t(lang, "Neue Folie", "New slide"), "blocks": [{"slot": "bullets", "type": "bullets", "items": [{"text": _t(lang, "Text eingeben", "Enter text")}]}] if layout != "table" else []}, lang)
-        row = put(s, rid, ver, key, pos, spec, user_edited=True)
-        s.flush()
+        row = insert_after(s, rid, ver, after, spec)
         sid = row.id
         log_event(s, rid, "slide_added", slide=sid)
     build_deck_file(ctx, rid)
     return {"id": sid}
 
 
-def delete_slide(ctx: Context, rid: str, sid: str) -> None:
+def delete_slide(ctx: Context, rid: str, sid: str, *, build: bool = True) -> None:
     with ctx.db.session() as s:
         r = get_report(s, rid)
         require_state(r, "DECK_REVIEW")
@@ -390,10 +450,11 @@ def delete_slide(ctx: Context, rid: str, sid: str) -> None:
             raise StateError("this slide can not be deleted")
         s.delete(x)
         log_event(s, rid, "slide_deleted", slide=sid)
-    build_deck_file(ctx, rid)
+    if build:
+        build_deck_file(ctx, rid)
 
 
-def move_slide(ctx: Context, rid: str, sid: str, index: int) -> None:
+def move_slide(ctx: Context, rid: str, sid: str, index: int, *, build: bool = True) -> None:
     """Moves a content slide to position `index` (0-based) among the slides; it joins the section of the slide before it."""
     with ctx.db.session() as s:
         r = get_report(s, rid)
@@ -429,4 +490,5 @@ def move_slide(ctx: Context, rid: str, sid: str, index: int) -> None:
         for j, o in enumerate(rest):
             o.position = len(seen) + j
         log_event(s, rid, "slide_moved", slide=sid, index=index)
-    build_deck_file(ctx, rid)
+    if build:
+        build_deck_file(ctx, rid)

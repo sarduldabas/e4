@@ -134,6 +134,10 @@ def main(keep: bool = False, url: str | None = None) -> int:
         case = c.get(f"/api/v1/reports/{rid}/case").json()
         check(case["version"] == "v1" and case["state"] == "DECK_REVIEW", f"still one version, state {case['state']}")
         check(c.post(f"/api/v1/reports/{rid}/deck/ask/undo").status_code == 200, "the last AI change can be undone")
+        a2 = c.post(f"/api/v1/reports/{rid}/deck/ask", json={"text": "Remove the footer from all slides and make the headlines green", "scope": "deck"}).json()
+        d2 = c.get(f"/api/v1/reports/{rid}/deck").json()
+        check(a2["mode"] == "done" and a2["changed"] and d2["style"]["footer"]["show"] is False and d2["style"]["colors"]["title"].startswith("#"), "Ask AI changes the look of the whole deck at once (footer, headline colour)")
+        check(c.post(f"/api/v1/reports/{rid}/deck/ask/undo").status_code == 200 and c.get(f"/api/v1/reports/{rid}/deck").json()["style"] == {}, "and the look change is undone with one click")
         pptx = c.get(f"/api/v1/reports/{rid}/deck/download")
         check(pptx.status_code == 200 and pptx.content[:2] == b"PK", f"pptx downloaded ({len(pptx.content)} bytes)")
         from pptx import Presentation
@@ -150,7 +154,7 @@ def main(keep: bool = False, url: str | None = None) -> int:
         step("audit trail")
         runs = c.get(f"/api/v1/reports/{rid}/agent-runs").json()
         ids = {r["agent"] for r in runs}
-        need = {"template-analyst", "interviewer", "evidence-extractor", "source-planner", "section-analyst", "verifier", "red-team", "storyline-architect", "slide-writer", "feedback-interpreter"}
+        need = {"template-analyst", "interviewer", "evidence-extractor", "source-planner", "section-analyst", "verifier", "red-team", "storyline-architect", "slide-writer", "edit-planner"}
         check(need <= ids, f"{len(ids)} agents were called, including every one of the main chain: {sorted(ids)}")
         modes = sorted({r["mode"] for r in runs})
         print(f"  info agent modes used: {modes}" + ("  (llm = your Foundry model answered; rules = the built-in fallback)" if url else ""))

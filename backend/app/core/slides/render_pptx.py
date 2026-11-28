@@ -14,6 +14,7 @@ from pptx.util import Emu, Pt
 
 from . import fit
 from .spec import layouts
+from .style import footer_parts, title_color
 from .theme import theme_of
 
 NS = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main"}
@@ -89,9 +90,9 @@ def _bullet(par, level: int, size_px: float, cv: Canvas):
 
 
 class Deck:
-    def __init__(self, template: bytes | None, lang: str):
+    def __init__(self, template: bytes | None, lang: str, style: dict | None = None):
         self.lang = lang
-        self.theme = theme_of(template)
+        self.theme = theme_of(template, style)
         self.template = bool(template)
         if template:
             self.prs = Presentation(io.BytesIO(template))
@@ -105,8 +106,9 @@ class Deck:
         self.cv = Canvas(self.prs)
         self.c = self.theme["colors"]
         self.L = layouts()
-        self.font_h = None if self.template else self.theme["fonts"]["heading"]
-        self.font_b = None if self.template else self.theme["fonts"]["body"]
+        fs = self.theme.get("fonts_set", [])  # a font the author chose wins over the template's
+        self.font_h = self.theme["fonts"]["heading"] if (not self.template or "heading" in fs) else None
+        self.font_b = self.theme["fonts"]["body"] if (not self.template or "body" in fs) else None
         self.n = 0
 
     # ------------------------------------------------------------ layouts of the template
@@ -168,9 +170,14 @@ class Deck:
             if t.top is None or t.top + (t.height or 0) > int(140 * cv.sy):
                 t.left, t.top, t.width, t.height = tx, ty, tw, th
             t.text = spec["title"]
+            own = (spec.get("style") or {}).get("title_color") or ("title" in self.theme.get("colors_set", []) or "primary" in self.theme.get("colors_set", [])) and title_color(self.theme, spec)
             for p in t.text_frame.paragraphs:
                 for r in p.runs:
                     r.font.size = cv.pt(spec["title_size"])
+                    if own:
+                        r.font.color.rgb = _rgb(own)
+                    if self.font_h:
+                        r.font.name = self.font_h
             self._clear_placeholders(sl, [t])
         else:
             if t is not None:
@@ -178,7 +185,7 @@ class Deck:
             _rect(sl, Emu(int(56 * cv.sx)), Emu(int(40 * cv.sy)), Emu(int(6 * cv.sx)), Emu(int(70 * cv.sy)), c["accent"])
             tb = sl.shapes.add_textbox(Emu(int(76 * cv.sx)), ty, Emu(int(1148 * cv.sx)), th)
             tf = _frame(tb, anchor=MSO_ANCHOR.MIDDLE)
-            _run(tf.paragraphs[0], spec["title"], size=spec["title_size"], color=c["primary"], bold=True, font=self.font_h, cv=cv)
+            _run(tf.paragraphs[0], spec["title"], size=spec["title_size"], color=title_color(self.theme, spec), bold=True, font=self.font_h, cv=cv)
         lay = L["layouts"][spec["layout"]]["slots"]
         for b in spec["blocks"]:
             box = cv.box(lay[b["slot"]])
@@ -189,6 +196,9 @@ class Deck:
 
     def _footer(self, sl, spec):
         cv, c, L = self.cv, self.c, self.L
+        draw, left, page = footer_parts(self.theme, spec)
+        if not draw:
+            return
         x, y, w, h = cv.box(L["footer_box"])
         ln = sl.shapes.add_connector(1, x, Emu(int(y - 6 * cv.sy)), Emu(x + int(1168 * cv.sx)), Emu(int(y - 6 * cv.sy)))
         ln.line.color.rgb = _rgb(c["line"])
@@ -196,14 +206,15 @@ class Deck:
         st = ln._element.find("{http://schemas.openxmlformats.org/presentationml/2006/main}style")
         if st is not None:
             ln._element.remove(st)
-        if spec.get("source_line"):
+        if left:
             tb = sl.shapes.add_textbox(x, y, w, h)
-            _run(_frame(tb).paragraphs[0], spec["source_line"], size=11, color=c["muted"], font=self.font_b, cv=cv)
-        px, py, pw, ph = cv.box(L["page_box"])
-        pb = sl.shapes.add_textbox(px, py, pw, ph)
-        p = _frame(pb).paragraphs[0]
-        p.alignment = PP_ALIGN.RIGHT
-        _run(p, str(self.n + 1), size=11, color=c["muted"], font=self.font_b, cv=cv)
+            _run(_frame(tb).paragraphs[0], left, size=11, color=c["muted"], font=self.font_b, cv=cv)
+        if page:
+            px, py, pw, ph = cv.box(L["page_box"])
+            pb = sl.shapes.add_textbox(px, py, pw, ph)
+            p = _frame(pb).paragraphs[0]
+            p.alignment = PP_ALIGN.RIGHT
+            _run(p, str(self.n + 1), size=11, color=c["muted"], font=self.font_b, cv=cv)
 
     def _notes(self, sl, spec):
         text = spec.get("notes", "")
@@ -420,9 +431,9 @@ class Deck:
         return out.getvalue()
 
 
-def build_pptx(specs: list[dict], *, template: bytes | None = None, lang: str = "de", images: dict[str, bytes] | None = None) -> bytes:
+def build_pptx(specs: list[dict], *, template: bytes | None = None, lang: str = "de", images: dict[str, bytes] | None = None, style: dict | None = None) -> bytes:
     """specs: normalised slide specs (the first may be of kind 'title'). images: asset id -> bytes for image blocks."""
-    d = Deck(template, lang)
+    d = Deck(template, lang, style)
     L = layouts()
     for i, spec in enumerate(specs):
         d.slide(spec)

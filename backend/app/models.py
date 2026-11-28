@@ -55,6 +55,7 @@ class Report(Base):
     links: Mapped[list] = mapped_column(JSON, default=list)  # public web links named in the brief
     use_web: Mapped[bool | None] = mapped_column(Boolean, default=True, nullable=True)  # web research is on for every report; the author may switch it off
     workspace: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # the front end's own autosaved state
+    deck_style: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # colours, fonts and footer the author changed for the whole deck (core/slides/style.py)
     parent_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
     edited_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)

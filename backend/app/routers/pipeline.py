@@ -257,12 +257,12 @@ def download(rid: str, request: Request):
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
-@router.post("/deck/ask", summary="Ask AI: a request in plain words about one slide (done at once), one section or the whole deck (a background job)")
+@router.post("/deck/ask", summary="Ask AI: any request in plain words about one slide, one section or the whole deck. mode done (changed at once), job (several slides or new research: poll the job; its result is in progress.result) or none (a question back)")
 def ask_ai(rid: str, body: AskIn, request: Request):
     return orch(request).ask_ai(rid, body.text, body.scope, body.slide_id, body.section_key)
 
 
-@router.post("/deck/ask/undo", summary="Undo the last section-level or deck-level Ask AI change")
+@router.post("/deck/ask/undo", summary="Undo the last Ask AI change (slides, looks and order, or sections written again)")
 def undo_ask(rid: str, request: Request):
     return orch(request).undo_ask_ai(rid)
 

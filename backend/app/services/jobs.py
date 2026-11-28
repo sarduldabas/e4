@@ -39,6 +39,14 @@ class Progress:
                     j.progress = p
 
 
+    def set_result(self, result: dict) -> None:
+        """What the job achieved, for the page (e.g. the summary of an Ask AI change); kept with the progress."""
+        with self._lock, self._db.session() as s:
+            j = s.get(Job, self.job_id)
+            if j:
+                j.progress = {**(j.progress or {}), "result": result}
+
+
 class JobRunner:
     def __init__(self, db: Database, workers: int = 2, inline: bool = False):
         self._db, self._inline = db, inline

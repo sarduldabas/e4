@@ -1,8 +1,7 @@
-"""Ask AI: a request in plain words about one slide, one section or the whole deck, carried out in place.
+"""Ask AI support: the snapshot that makes the last request undoable, and the pipeline's own re-run (research, analysis, slide writing) for sections.
 
-One slide is changed by the slide-editor (services/slides.py). A section or the whole deck goes through the feedback-interpreter, which says per section
-whether the wording, the analysis or the research has to run again; those parts are run again and the slides of the sections are written anew.
-What is replaced is saved first (a snapshot), so the last such change can be undone with one click. There are no versions and no approval steps."""
+The engine itself is services/editor.py (planner → operations carried out in place). What an Ask AI request replaces is saved first (a snapshot), so the last
+request can be undone with one click. There are no versions and no approval steps."""
 from __future__ import annotations
 
 from datetime import datetime
@@ -17,7 +16,7 @@ from .ctx import Context, StateError, get_report, log_event, outline, require_st
 from .generate import auto_approve, run_generate
 from .jobs import Progress
 
-KEEP_SNAPSHOTS = 5
+KEEP_SNAPSHOTS = 10
 SNAPSHOT_MODELS = (Slide, Claim, Calculation, SectionDraft)
 
 
@@ -72,40 +71,23 @@ def slide_result(res: dict) -> dict:
 
 
 def ask(ctx: Context, rid: str, text: str, scope: str, slide_id: str | None = None, section_key: str | None = None) -> dict:
-    """scope: 'slide' | 'section' | 'deck'. A slide is changed at once and the result returned; a section or the deck is changed by a background job."""
-    text = (text or "").strip()
-    if not text:
-        raise ValueError("write what should change")
-    if scope not in ("slide", "section", "deck"):
-        raise ValueError("scope must be slide, section or deck")
-    if scope == "slide":
-        if not slide_id:
-            raise ValueError("choose a slide")
-        with ctx.db.session() as s:
-            log_event(s, rid, "ask_ai", scope="slide", slide=slide_id, text=text[:300])
-        return slide_result(slides_service.revise_slide(ctx, rid, slide_id, text))
-    if scope == "section" and not section_key:
-        raise ValueError("choose a section")
-    out = interpret(ctx, rid, text, slide_id)
-    changes = [{**c, "section_key": c.get("section_key") or (section_key if scope == "section" else None)} for c in out["changes"]]
-    plan = plan_of(changes)
-    if not (plan["collect"] or plan["analyse"] or plan["slides"]):
-        return {"mode": "none", "clarification": out.get("clarification"), "manual": plan["manual"], "skipped": plan["skipped"]}
-    with ctx.db.session() as s:
-        fb = s.get(Feedback, out["id"])
-        fb.interpreted, fb.status = {**(fb.interpreted or {}), "changes": changes, "plan": plan}, "applied"
-        titles = {o.key: o.title for o in outline(s, rid)}
-        keys = list(dict.fromkeys([*plan["collect"], *plan["analyse"], *plan["slides"]]))
-        label = text[:120]
-    job = ctx.jobs.submit(rid, "ask", lambda prog: run_ask(ctx, rid, prog, plan, label))
-    return {"mode": "job", "job_id": job, "sections": [titles.get(k, k) for k in keys], "rewrites": bool(plan["collect"] or plan["analyse"]), "manual": plan["manual"], "skipped": plan["skipped"]}
+    """scope: 'slide' | 'section' | 'deck'. The engine is services/editor.py: a planner turns the request into operations, which are carried out in place."""
+    from . import editor
+
+    return editor.ask(ctx, rid, text, scope, slide_id, section_key)
 
 
 # ---------------------------------------------------------------------------------------------- doing it
 def run_ask(ctx: Context, rid: str, prog: Progress, plan: dict, label: str) -> None:
-    research = {**plan["analyse"], **plan["collect"]}
     keys = list(dict.fromkeys([*plan["collect"], *plan["analyse"], *plan["slides"]]))
     snapshot(ctx, rid, keys, label)
+    run_reruns(ctx, rid, prog, plan)
+
+
+def run_reruns(ctx: Context, rid: str, prog: Progress, plan: dict) -> None:
+    """Runs collection, analysis and slide writing again for the sections of the plan (the snapshot for undo is taken by the caller)."""
+    research = {**plan["analyse"], **plan["collect"]}
+    keys = list(dict.fromkeys([*plan["collect"], *plan["analyse"], *plan["slides"]]))
     try:
         if plan["collect"]:
             run_collect(ctx, rid, prog, only=list(plan["collect"]))
@@ -150,16 +132,32 @@ def _scope(keys: list[str]) -> list[str]:
     return list(dict.fromkeys([*keys, "_summary", "_decision"]))  # the summary and the decision slide are written again with the sections
 
 
-def snapshot(ctx: Context, rid: str, keys: list[str], label: str) -> None:
+def snapshot(ctx: Context, rid: str, keys: list[str], label: str, *, slides: bool = False) -> str:
+    """Saves what an Ask AI change replaces, so that it can be undone with one click. `keys`: sections whose claims, calculations, drafts and slides change
+    (research runs again); `slides`: also all slides and the deck style as they are (any edit of slides, looks, order). Returns the snapshot id."""
     with ctx.db.session() as s:
         r = get_report(s, rid)
-        scope = _scope(keys)
-        data = {m.__tablename__: [_dump(x) for x in s.query(m).filter(m.report_id == rid, m.version_no == r.version_no, m.section_key.in_(scope)).all()] for m in SNAPSHOT_MODELS}
-        s.add(DeckSnapshot(report_id=rid, label=label, data={"keys": scope, "rows": data}))
+        scope = _scope(keys) if keys else []
+        data: dict = {"keys": scope, "rows": {m.__tablename__: [_dump(x) for x in s.query(m).filter(m.report_id == rid, m.version_no == r.version_no, m.section_key.in_(scope)).all()] for m in SNAPSHOT_MODELS} if scope else {}}
+        if slides:
+            data["slides"] = [_dump(x) for x in s.query(Slide).filter_by(report_id=rid, version_no=r.version_no).all()]
+            data["style"] = r.deck_style
+        snap = DeckSnapshot(report_id=rid, label=label, data=data)
+        s.add(snap)
         s.flush()
+        sid = snap.id
         old = s.query(DeckSnapshot).filter_by(report_id=rid).order_by(DeckSnapshot.created_at.desc()).all()[KEEP_SNAPSHOTS:]
         for o in old:
             s.delete(o)
+    return sid
+
+
+def drop_snapshot(ctx: Context, snap_id: str) -> None:
+    """A change that turned out to change nothing leaves nothing to undo."""
+    with ctx.db.session() as s:
+        snap = s.get(DeckSnapshot, snap_id)
+        if snap:
+            s.delete(snap)
 
 
 def undo_ask(ctx: Context, rid: str) -> dict:
@@ -169,14 +167,24 @@ def undo_ask(ctx: Context, rid: str) -> dict:
         snap = s.query(DeckSnapshot).filter_by(report_id=rid).order_by(DeckSnapshot.created_at.desc()).first()
         if not snap:
             raise StateError("nothing to undo")
-        scope, rows = snap.data["keys"], snap.data["rows"]
-        for m in SNAPSHOT_MODELS:
-            for x in s.query(m).filter(m.report_id == rid, m.version_no == r.version_no, m.section_key.in_(scope)).all():
+        scope, rows = snap.data.get("keys", []), snap.data.get("rows", {})
+        whole = "slides" in snap.data  # an edit snapshot holds all slides; the per-section part then only brings back claims, calculations and drafts
+        models = tuple(m for m in SNAPSHOT_MODELS if not (whole and m is Slide))
+        if scope:
+            for m in models:
+                for x in s.query(m).filter(m.report_id == rid, m.version_no == r.version_no, m.section_key.in_(scope)).all():
+                    s.delete(x)
+        if whole:
+            for x in s.query(Slide).filter_by(report_id=rid, version_no=r.version_no).all():
                 s.delete(x)
         s.flush()
-        for m in SNAPSHOT_MODELS:
+        for m in models:
             for d in rows.get(m.__tablename__, []):
                 s.add(_load(m, d))
+        if whole:
+            for d in snap.data["slides"]:
+                s.add(_load(Slide, d))
+            r.deck_style = snap.data.get("style")
         label = snap.label
         s.delete(snap)
         log_event(s, rid, "ask_ai_undone", text=label[:300])

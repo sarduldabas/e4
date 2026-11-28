@@ -6,6 +6,7 @@ import re
 import zipfile
 
 from .spec import default_theme
+from .style import apply_style
 
 
 def _hex(v: str) -> str:
@@ -17,8 +18,12 @@ def _lum(h: str) -> float:
     return 0.2126 * r + 0.7152 * g + 0.0722 * b
 
 
-def theme_of(template: bytes | None) -> dict:
-    """The default theme, with colours and fonts taken from the template when it has a readable theme."""
+def theme_of(template: bytes | None, style: dict | None = None) -> dict:
+    """The default theme, with colours and fonts taken from the template when it has a readable theme, and the author's deck style on top."""
+    return apply_style(_template_theme(template), style)
+
+
+def _template_theme(template: bytes | None) -> dict:
     th = default_theme()
     th = {"colors": dict(th["colors"]), "palette": list(th["palette"]), "fonts": dict(th["fonts"]), "from_template": False}
     if not template:

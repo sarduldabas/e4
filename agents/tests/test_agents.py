@@ -37,9 +37,9 @@ class Scripted:
 
 def test_registry_has_the_pipeline_agents_with_unique_ids():
     reg = build_registry()
-    assert len(reg) == 18 and set(reg) == {
+    assert len(reg) == 19 and set(reg) == {
         "brief", "template-analyst", "interviewer", "source-planner", "source-screener", "web-researcher", "evidence-extractor",
-        "asset-curator", "section-analyst", "verifier", "red-team", "slide-writer", "feedback-interpreter", "document-reader", "web-search", "storyline-architect", "slide-editor", "asset-analyst"}
+        "asset-curator", "section-analyst", "verifier", "red-team", "slide-writer", "feedback-interpreter", "document-reader", "web-search", "storyline-architect", "slide-editor", "asset-analyst", "edit-planner"}
     for a in reg.values():
         assert "JSON Schema" in a.system_prompt() and a.id in a.info()["endpoint"]
 
@@ -182,15 +182,18 @@ def test_slide_editor_leaves_the_slide_alone_when_the_change_cannot_be_applied()
     from app.agents.slide_editor import SlideEditor, SlideEditorInput
     from app.agents.slides_common import Block, SlideSpecOut
     cur = SlideSpecOut(layout="bullets", title="A ist günstiger", blocks=[Block(slot="bullets", type="bullets", items=[{"text": "A kostet 12 Mio €", "claim_ids": ["k1"]}])])
-    out = AgentRunner(Scripted({"slide": {"layout": "zzz", "title": "x", "blocks": []}, "summary": "", "needs": ["Zahl fehlt"]})).run(SlideEditor(), SlideEditorInput(slide=cur, instruction="Ergänze die Marge")).output
-    assert out.slide == cur and out.needs and "Zahl fehlt" in out.needs[0]
+    bad = {"slide": {"layout": "zzz", "title": "x", "blocks": []}, "summary": "", "needs": ["Zahl fehlt"]}
+    fake = Scripted(bad, bad, bad)  # the editor asks again with the problems, and gives up after the third answer
+    out = AgentRunner(fake).run(SlideEditor(), SlideEditorInput(slide=cur, instruction="Ergänze die Marge")).output
+    assert out.slide == cur and out.needs and "Zahl fehlt" in out.needs[0] and len(fake.calls) == 3
+    assert "Problems with the previous attempt" in fake.calls[1][1] and "does not exist" in fake.calls[1][1]
 
 
 def test_http_envelope_and_validation():
     client = TestClient(create_app(Settings(agent_mode="rules")))
     agents = client.get("/v1/agents").json()
     assert {a["id"] for a in agents if a["status"] == "available"} >= {"brief", "verifier", "red-team", "feedback-interpreter"}
-    assert len(agents) == 18 and sum(a["id"] == "brief" for a in agents) == 1
+    assert len(agents) == 19 and sum(a["id"] == "brief" for a in agents) == 1
     r = client.post("/v1/agents/template-analyst/run", json={"lang": "en", "topic": "x"})
     body = r.json()
     assert r.status_code == 200 and body["mode"] == "rules" and len(body["output"]["sections"]) == 7
@@ -307,3 +310,91 @@ def test_curator_uses_the_analysts_judgement():
         AssetCandidate(id="no", kind="image", caption="Kostenentwicklung", treatment="discard", width=800)])
     out = AssetCurator().rules(inp)
     assert [c.asset_id for c in out.chosen] == ["ok"] and set(out.rejected) == {"logo", "no"}
+
+
+# ---------------------------------------------------------------------------------------------- Ask AI: slide editor and edit planner
+def _table_slide():
+    from app.agents.slides_common import Block, SlideSpecOut
+    return SlideSpecOut(layout="table-text", title="Option A ist am günstigsten", notes="n", blocks=[
+        Block(slot="table", type="table", header=["Option", "Kosten (Mio. €)"], rows=[["A", "12"], ["B", "15,5"]], claim_ids=["k1"]),
+        Block(slot="bullets", type="bullets", items=[{"text": "A kostet 12 Mio €", "claim_ids": ["k1"]}])])
+
+
+def test_slide_editor_turns_a_table_into_a_chart_without_claim_ids_and_picks_the_layout():
+    from app.agents.slide_editor import SlideEditor, SlideEditorInput
+    chart = {"slot": "chart", "type": "chart", "chart": {"type": "bar", "title": "Kosten", "unit": "Mio. €", "labels": ["A", "B"], "series": [{"name": "Kosten", "values": [12, 15.5]}]}}
+    answer = {"slide": {"title": "Option A ist am günstigsten", "blocks": [chart, {"slot": "bullets", "type": "bullets", "items": [{"text": "A kostet 12 Mio €", "claim_ids": ["k1"]}]}]}, "summary": "Tabelle als Balkendiagramm"}
+    fake = Scripted(answer)
+    out = AgentRunner(fake).run(SlideEditor(), SlideEditorInput(slide=_table_slide(), instruction="Mach aus der Tabelle ein Balkendiagramm")).output
+    assert len(fake.calls) == 1  # nothing to correct
+    assert out.slide.layout == "chart-text" and [b.type for b in out.slide.blocks] == ["chart", "bullets"]
+    assert out.slide.blocks[0].claim_ids == ["k1"]  # inherited from the table it was made from
+
+
+def test_slide_editor_is_asked_again_when_blocks_do_not_fit_and_the_second_answer_is_used():
+    from app.agents.slide_editor import SlideEditor, SlideEditorInput
+    t = {"slot": "table", "type": "table", "header": ["Option", "Kosten"], "rows": [["A", "12"]], "claim_ids": ["k1"]}
+    chart = {"slot": "chart", "type": "chart", "chart": {"type": "column", "labels": ["A"], "series": [{"name": "K", "values": [12]}]}}
+    callout = {"slot": "callout", "type": "callout", "text": "A ist günstiger"}
+    first = {"slide": {"title": "x", "blocks": [t, chart, callout]}, "summary": "alles"}  # three blocks that share no layout
+    second = {"slide": {"title": "x", "layout": "chart-table", "blocks": [chart, t]}, "summary": "Diagramm und Tabelle"}
+    fake = Scripted(first, second)
+    out = AgentRunner(fake).run(SlideEditor(), SlideEditorInput(slide=_table_slide(), instruction="Füge ein Diagramm hinzu")).output
+    assert len(fake.calls) == 2 and "could not share the slide" in fake.calls[1][1]
+    assert out.slide.layout == "chart-table" and [b.type for b in out.slide.blocks] == ["chart", "table"]
+
+
+def test_slide_editor_returns_extra_slides_for_a_split_and_checks_them_too():
+    from app.agents.slide_editor import SlideEditor, SlideEditorInput
+    answer = {"slide": {"title": "Kosten", "blocks": [{"slot": "bullets", "type": "bullets", "items": [{"text": "A kostet 12 Mio €", "claim_ids": ["k1"]}]}]},
+              "extra_slides": [{"title": "Vergleich", "blocks": [{"slot": "table", "type": "table", "header": ["Option", "Kosten"], "rows": [["A", "12"]]}]},
+                               {"title": "Leer", "blocks": []}], "summary": "geteilt"}
+    out = AgentRunner(Scripted(answer)).run(SlideEditor(), SlideEditorInput(slide=_table_slide(), instruction="Teile die Folie in zwei")).output
+    assert len(out.extra_slides) == 1 and out.extra_slides[0].layout == "table" and out.extra_slides[0].blocks[0].claim_ids == ["k1"]
+
+
+def test_slide_editor_challenges_an_unchanged_slide_without_a_reason():
+    from app.agents.slide_editor import SlideEditor, SlideEditorInput
+    same = {"slide": _table_slide().model_dump(), "summary": ""}
+    explained = {"slide": _table_slide().model_dump(), "summary": "", "needs": ["Es gibt keine weiteren Zahlen."]}
+    fake = Scripted(same, explained)
+    out = AgentRunner(fake).run(SlideEditor(), SlideEditorInput(slide=_table_slide(), instruction="Ergänze eine Marge")).output
+    assert len(fake.calls) == 2 and "unchanged" in fake.calls[1][1] and out.needs == ["Es gibt keine weiteren Zahlen."]
+
+
+def _plan_input(text, scope="deck", selected="s3"):
+    from app.agents.edit_planner import EditPlanInput, PlanSlide
+    sl = [PlanSlide(id=f"s{i}", index=i, section_key="a" if i < 4 else "b", section="A" if i < 4 else "B", title=f"T{i}", locked=(i == 6), kind="sources" if i == 6 else "content") for i in range(1, 7)]
+    return EditPlanInput(instruction=text, scope=scope, selected_slide_id=selected, selected_section_key="a", slides=sl, sections=[("a", "A"), ("b", "B")],
+                         allowed_slide_ids=[s.id for s in sl] if scope == "deck" else (["s3"] if scope == "slide" else ["s1", "s2", "s3"]))
+
+
+def test_edit_planner_rules_handle_the_footer_headline_colour_and_font_without_a_model():
+    from app.agents.edit_planner import EditPlanner
+    r = AgentRunner(None).run(EditPlanner(), _plan_input("Entferne die Fußzeile von allen Folien")).output
+    assert r.ops[0].op == "set_style" and r.ops[0].style.footer == {"show": False}
+    r = AgentRunner(None).run(EditPlanner(), _plan_input("Make the headline color green and remove the page numbers")).output
+    assert r.ops[0].style.colors == {"title": "green"} and r.ops[0].style.footer == {"page_number": False}
+    r = AgentRunner(None).run(EditPlanner(), _plan_input("Switch the font to Calibri")).output
+    assert r.ops[0].style.fonts == {"heading": "Calibri", "body": "Calibri"}
+    r = AgentRunner(None).run(EditPlanner(), _plan_input("Erkläre jeden Schritt ausführlicher")).output
+    assert not r.ops and "Sprachmodell" in r.clarification
+
+
+def test_edit_planner_keeps_only_valid_ops_within_the_scope():
+    from app.agents.edit_planner import EditPlanner
+    answer = {"ops": [
+        {"op": "edit_slides", "slide_ids": ["s1", "s2", "s3", "s9"], "instruction": "Ausführlicher"},       # s1, s2 are out of the slide scope below
+        {"op": "edit_slides", "slide_ids": ["s6"], "instruction": "x"},                                       # locked
+        {"op": "delete_slides", "slide_ids": ["s6", "s3"]},
+        {"op": "move_slide", "slide_id": "s3", "to_index": 99},
+        {"op": "set_style", "style": {"colors": {"title": "green"}}},
+        {"op": "set_style", "style": {}},                                                                       # nothing to change
+        {"op": "rerun", "section_key": "zzz", "instruction": "mehr", "rerun_from": "collection"},               # unknown section -> selected slide's section
+    ], "notes": ["Animationen sind nicht möglich."]}
+    out = AgentRunner(Scripted(answer)).run(EditPlanner(), _plan_input("alles mögliche", scope="slide")).output
+    kinds = [(o.op, o.slide_ids or o.slide_id or o.section_key) for o in out.ops]
+    assert kinds == [("edit_slides", ["s3"]), ("delete_slides", ["s3"]), ("move_slide", "s3"), ("set_style", None), ("rerun", "a")]
+    assert next(o for o in out.ops if o.op == "move_slide").to_index == 6 and out.notes == ["Animationen sind nicht möglich."]
+    empty = AgentRunner(Scripted({"ops": []})).run(EditPlanner(), _plan_input("mach es besser")).output
+    assert not empty.ops and empty.clarification

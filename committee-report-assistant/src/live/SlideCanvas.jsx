@@ -236,6 +236,10 @@ export default function SlideCanvas({ spec, layouts, theme, page, lang = 'de', r
   }, [layouts]);
   const th = { ...theme, colors: { ...theme.colors }, fonts: theme.fonts, palette: theme.palette };
   const L = layouts.layouts[spec.layout];
+  // what the footer shows: the deck's choice (theme.footer) and this slide's own (spec.style); the same rule as the PowerPoint file
+  const ft = th.footer || { show: true, source_line: true, page_number: true, text: '' };
+  const hide = !ft.show || !!spec.style?.hide_footer;
+  const footer = { draw: !hide, left: hide ? '' : (ft.text || (ft.source_line ? spec.source_line : '')), page: !hide && !!ft.page_number && !spec.style?.hide_page_number };
   const mut = (fn) => { const next = JSON.parse(JSON.stringify(spec)); fn(next); onChange(next); };
   const editTitle = (v) => mut((s) => { s.title = v || s.title; });
   const editSubtitle = (v) => mut((s) => { s.subtitle = v; });
@@ -260,7 +264,7 @@ export default function SlideCanvas({ spec, layouts, theme, page, lang = 'de', r
     inner = (
       <>
         <div style={{ position: 'absolute', left: 56, top: 40, width: 6, height: 70, background: th.colors.accent }} />
-        <div style={{ position: 'absolute', left: 76, top: layouts.title_box.y, width: 1148, height: layouts.title_box.h, display: 'flex', alignItems: 'center', fontFamily: th.fonts.heading, fontWeight: 700, fontSize: spec.title_size, color: th.colors.primary, lineHeight: 1.1 }}>
+        <div style={{ position: 'absolute', left: 76, top: layouts.title_box.y, width: 1148, height: layouts.title_box.h, display: 'flex', alignItems: 'center', fontFamily: th.fonts.heading, fontWeight: 700, fontSize: spec.title_size, color: spec.style?.title_color || th.colors.title || th.colors.primary, lineHeight: 1.1 }}>
           <Ed editable={editable} multiline value={spec.title} onCommit={editTitle} />
         </div>
         {spec.blocks.map((b) => {
@@ -273,9 +277,9 @@ export default function SlideCanvas({ spec, layouts, theme, page, lang = 'de', r
           if (b.type === 'image') return <Image key={b.slot} b={b} box={box} th={th} rid={rid} />;
           return null;
         })}
-        <div style={{ position: 'absolute', left: layouts.footer_box.x, top: layouts.footer_box.y - 6, width: 1168, height: 0.5, background: th.colors.line }} />
-        {spec.source_line && <div style={{ position: 'absolute', left: layouts.footer_box.x, top: layouts.footer_box.y, width: layouts.footer_box.w, fontSize: 11, color: th.colors.muted, fontFamily: th.fonts.body }}>{spec.source_line}</div>}
-        <div style={{ position: 'absolute', left: layouts.page_box.x, top: layouts.page_box.y, width: layouts.page_box.w, textAlign: 'right', fontSize: 11, color: th.colors.muted, fontFamily: th.fonts.body }}>{page}</div>
+        {footer.draw && <div style={{ position: 'absolute', left: layouts.footer_box.x, top: layouts.footer_box.y - 6, width: 1168, height: 0.5, background: th.colors.line }} />}
+        {footer.draw && footer.left && <div style={{ position: 'absolute', left: layouts.footer_box.x, top: layouts.footer_box.y, width: layouts.footer_box.w, fontSize: 11, color: th.colors.muted, fontFamily: th.fonts.body }}>{footer.left}</div>}
+        {footer.draw && footer.page && <div style={{ position: 'absolute', left: layouts.page_box.x, top: layouts.page_box.y, width: layouts.page_box.w, textAlign: 'right', fontSize: 11, color: th.colors.muted, fontFamily: th.fonts.body }}>{page}</div>}
       </>
     );
   }

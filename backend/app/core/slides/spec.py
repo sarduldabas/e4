@@ -13,6 +13,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from . import fit
+from .style import clean_slide_style
 
 HERE = Path(__file__).parent
 SLOT_TYPES = {"kpis": "kpis", "chart": "chart", "bullets": "bullets", "bullets2": "bullets", "table": "table", "callout": "callout", "image": "image"}
@@ -147,6 +148,8 @@ def normalise(spec: dict, lang: str = "de") -> tuple[dict, list[str]]:
            "evidence": [_s(x, 320) for x in (spec.get("evidence") or [])][:40]}
     if spec.get("kind") == "title":
         out.update({"layout": "title", "subtitle": _s(spec.get("subtitle"), 200), "blocks": []})
+    if (st := clean_slide_style(spec.get("style"))):
+        out["style"] = st
     return out, warnings
 
 
@@ -209,6 +212,11 @@ def _is_bad(values: list[float], allowed: list[float]) -> list[str]:
         if not any(abs(v - a) <= 1e-6 * max(1.0, abs(a)) or (abs(a) >= 1 and abs(v - a) <= 0.0051 * (1 if abs(a) < 100 else 10) and round(a, 1) == round(v, 1)) for a in allowed):
             bad.append(f"{v:g}")
     return bad
+
+
+def bad_numbers(text: str, allowed: list[float]) -> list[str]:
+    """Numbers in a text (a title, a subtitle) that the ledger does not contain."""
+    return _is_bad(parse_numbers(text), allowed)
 
 
 def scrub(spec: dict, allowed: list[float], lang: str = "de") -> tuple[dict, list[str]]:

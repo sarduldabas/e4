@@ -6,6 +6,7 @@ from .asset_curator import AssetCurator
 from .brief import Brief
 from .core import BaseAgent
 from .document_reader import DocumentReader
+from .edit_planner import EditPlanner
 from .evidence_extractor import EvidenceExtractor
 from .feedback_interpreter import FeedbackInterpreter
 from .interviewer import Interviewer
@@ -23,7 +24,7 @@ from .web_search import WebSearch
 
 AGENT_CLASSES: list[type[BaseAgent]] = [
     Brief, TemplateAnalyst, DocumentReader, Interviewer, SourcePlanner, SourceScreener, WebSearch, WebResearcher, EvidenceExtractor,
-    AssetAnalyst, AssetCurator, SectionAnalyst, Verifier, RedTeam, StorylineArchitect, SlideWriter, SlideEditor, FeedbackInterpreter,
+    AssetAnalyst, AssetCurator, SectionAnalyst, Verifier, RedTeam, StorylineArchitect, SlideWriter, SlideEditor, EditPlanner, FeedbackInterpreter,
 ]
 
 

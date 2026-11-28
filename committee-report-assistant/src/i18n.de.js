@@ -1049,4 +1049,8 @@ export default {
  "The draft is being updated; Ask AI is back in a moment.": "Der Entwurf wird gerade aktualisiert. KI fragen ist gleich wieder verfügbar.",
  "Done.": "Erledigt.",
  "Nothing was changed.": "Es wurde nichts geändert.",
+ "This did not work: {e}": "Das hat nicht geklappt: {e}",
+ "e.g. “Elaborate this a little more”, “Turn the table into a bar chart”, “Make the headline green”": "z. B. „Das etwas ausführlicher darstellen“, „Die Tabelle in ein Balkendiagramm umwandeln“, „Die Überschrift grün machen“",
+ "e.g. “Add a chart to every slide that has figures”, “Go into more detail on the risks”": "z. B. „Auf jeder Folie mit Zahlen ein Diagramm ergänzen“, „Die Risiken genauer darstellen“",
+ "e.g. “All headlines green”, “Remove the footer from all slides”, “Shorter overall, for senior management”": "z. B. „Alle Überschriften grün“, „Die Fußzeile von allen Folien entfernen“, „Insgesamt kürzer, für das Top-Management“",
 };

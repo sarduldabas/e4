@@ -63,5 +63,8 @@ def merge(parts: list[dict], section_titles: list[str]) -> dict:
         items.append({"text": sp["title"], "claim_ids": [], "level": 0, "heading": True})
         items += [dict(i) for b in sp["blocks"] for i in b["items"]]
     notes = "\n\n".join(x for x in (sp.get("notes", "") for sp in parts) if x)
-    return {"layout": "bullets", "kind": "content", "title": " · ".join(dict.fromkeys(section_titles)), "notes": notes,
-            "blocks": [{"slot": "bullets", "type": "bullets", "items": items}]}
+    out = {"layout": "bullets", "kind": "content", "title": " · ".join(dict.fromkeys(section_titles)), "notes": notes,
+           "blocks": [{"slot": "bullets", "type": "bullets", "items": items}]}
+    if (st := next((sp["style"] for sp in parts if sp.get("style")), None)):
+        out["style"] = st
+    return out

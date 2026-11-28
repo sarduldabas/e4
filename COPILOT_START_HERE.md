@@ -35,7 +35,7 @@ port 5173                        API, database, orchestrator      13 agents, one
   locator; parsing, arithmetic, charts and PowerPoint are code, never the model; at most 2 analyst-and-verifier rounds; deck
   a claim the verifier does not support stays out of the slides and is listed as "needs attention" (it never blocks the download);
   two steps for the user: brief, then one draft (research, analysis and slides in one place, autosaved, no sign-offs).
-  Ask AI changes one slide, one section or the whole deck; section/deck changes can be undone once. Section-to-page packing
+  Ask AI takes any request in plain words for one slide, one section or the whole deck (edit-planner → slide-editor, looks and structure in code); the last request can be undone completely, once. Section-to-page packing
   (`core/slides/pack.py`) happens only when the PowerPoint file is built.
 
 More detail: `README.md` (root), `agents/README.md`, `backend/README.md`, `PROJECT_NOTES.md`.

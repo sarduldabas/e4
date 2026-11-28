@@ -134,7 +134,7 @@ export default function AskAI({ scopes, scope, onScope, target, thread, busy, di
           ))}
         </div>
       )}
-      {restore && (
+      {restore && !lastUndo && (
         <p className="ask-restore"><Undo2 size={13} /> {t('Undo the last AI change')}: “{restore.label}” <button type="button" className="textlink" disabled={disabled || !!busy} onClick={restore.onUndo}>{t('Undo')}</button></p>
       )}
 
