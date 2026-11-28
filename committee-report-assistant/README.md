@@ -26,7 +26,7 @@ Where the backend plugs in (search for these)
 
 Branding
 - `VW_BRANDING.md` explains how to switch to the VW Group colours and fonts without touching anything else.
-  Give Copilot the Group UI URL in the chat (Task 3 in `../COPILOT_START_HERE.md`) or fill in section 1 yourself; the prompt is in section 6.
+  Give Copilot the Group UI URL in the chat (see `VW_BRANDING.md`, section 6) or fill in section 1 yourself; the prompt is in section 6.
   All paths and commands in that file are relative to this folder.
 
 Language (German default, English switchable)

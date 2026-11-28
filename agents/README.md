@@ -10,7 +10,7 @@ pytest        # after: pip install -r requirements-dev.txt
 
 ## Endpoints
 - `GET /health`, `GET /health/llm` (calls the model once: checks endpoint, deployment and credentials)
-- `GET /v1/agents`: the 18 agents and the mode each runs in
+- `GET /v1/agents`: the 20 agents and the mode each runs in
 - `POST /v1/agents/{id}/run`: JSON in, JSON out, the same envelope for every pipeline agent: `{agent, version, mode, model, note, usage, duration_ms, output}`
 - `GET /v1/agents/{id}/schema`: input and output JSON Schema of an agent
 - `POST /v1/brief/assess`: the Brief agent (front end, via the backend)
@@ -19,6 +19,7 @@ pytest        # after: pip install -r requirements-dev.txt
 | Agent | Tier | Job |
 |---|---|---|
 | `brief` | standard | scores the brief, understands topic, committee, date; hints and questions (Stage 1) |
+| `analysis-planner` | strong | the analysis brief: case type, the one question the report answers, a working answer to test, options and criteria, and per section its questions, analyses, visual, challenges and data situation; runs before research (`frame`) and after reading (`refine`) |
 | `template-analyst` | strong | template structure -> outline with the inputs each section needs; without a template it advises a structure |
 | `document-reader` | vision | reads pages that code cannot read (scans, images, figures): text, tables, figure facts; marks what is unreadable |
 | `interviewer` | strong | captures what the user says, judges coverage, asks the next question, stops when covered / user done / 12 questions |
@@ -76,6 +77,19 @@ curl http://localhost:8002/health/llm    # calls the model once: {"ok": true, "l
 `AGENT_MODE=rules` switches the model off. The key is never logged or returned by any endpoint. Identical requests are cached (128 entries in memory).
 What the model sees: the brief text (first 8000 characters), file names and kinds, links, which sources are switched on, and the answers given.
 File contents are not sent yet.
+
+### If `/health/llm` returns an error
+| Message contains | Likely cause | What to do |
+|---|---|---|
+| 401, "audience", "token" | Wrong token scope for this endpoint | For a Foundry project URL (`...services.ai.azure.com/api/projects/...`) set `AZURE_OPENAI_ENTRA_SCOPE=https://ai.azure.com/.default`; for a resource URL keep the default. Try the other if one fails. |
+| 403, "PermissionDenied" | Role missing on the resource | The account needs a role such as *Cognitive Services OpenAI User* on the Foundry / Azure OpenAI resource. |
+| 404, "DeploymentNotFound" | Wrong deployment name or endpoint | Check the exact deployment name in Foundry. |
+| timeout | Model slow or network | Raise `LLM_TIMEOUT_SECONDS` (60 to 90 for the pipeline agents); check VPN or proxy. |
+| "no browser" or sign-in errors | No sign-in available | Run `az login`, or click the account in the browser tab the first call opens. |
+| 400 about `response_format` or `json_object` | Model has no JSON mode | Pick a chat model that supports it. |
+
+After editing `agents/.env`, restart the agents service (the file is read only at startup). Then run `e2e/run_e2e.py` and check the Agent log tab or
+`GET /api/v1/reports/{id}/agent-runs`: for every agent look at `mode` and `note`. A model answer that does not fit the schema is repaired once, then replaced by the rules answer, and the flow still "works" in rules mode.
 
 ## Add an agent
 1. Create `app/agents/<name>.py`: input and output pydantic models, a class derived from `BaseAgent` (`id`, `name`, `tier`,

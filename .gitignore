@@ -7,4 +7,7 @@ __pycache__/
 backend/data/
 e2e/out/
 sample-data/
-_to_delete/
+.azure-auth-record.json
+agents/.azure-auth-record.json
+.logs/
+.DS_Store

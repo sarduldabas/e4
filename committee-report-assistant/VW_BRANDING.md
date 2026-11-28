@@ -5,7 +5,7 @@ Goal: make the prototype use the Volkswagen Group UI colours and typography. Not
 
 **Where things are:** this file lives in the front-end folder `committee-report-assistant/`. Every path below (`src/styles.css`, `index.html`, ...)
 and every command in section 5 is relative to that folder, not to the repository root. Do `cd committee-report-assistant` first.
-`git diff --stat` shows the same files with the prefix `committee-report-assistant/`. The overall project is described in `COPILOT_START_HERE.md` (repository root, Task 3).
+`git diff --stat` shows the same files with the prefix `committee-report-assistant/`. The overall project is described in `README.md` and the standing rules in `AGENTS.md` (repository root).
 
 ## 1. Inputs (fill these in before starting)
 

@@ -1,9 +1,5 @@
 # COE4 Committee Report Assistant: solution
 
-> **Setting this up on a new PC, or handing it to GitHub Copilot?** Read [`COPILOT_START_HERE.md`](COPILOT_START_HERE.md). It has the three
-> tasks in order (install and run everything, connect the Foundry model with your Azure sign-in, apply the Group UI colours and fonts)
-> and a ready-to-paste prompt for each. `AGENTS.md` gives Copilot the standing rules of this repository.
-
 Three services. The front end only talks to the backend; the backend is the only caller of the agents.
 
 ```
@@ -16,7 +12,7 @@ Three services. The front end only talks to the backend; the backend is the only
 |---|---|---|---|
 | `committee-report-assistant/` | Front end (React 18 + Vite) | 5173 (dev) / 8080 (Docker) | The three stages: Brief, Analysis, Report. **Demo** mode (built-in sample data) and **Live** mode (the real backend and agents, plus the Agent log tab) |
 | `backend/` | FastAPI | 8001 | Controls the front end: API, committees and reports storage, calls the agents, hides agent failures from the UI |
-| `agents/` | FastAPI | 8002 | The **18 agents** (Brief, reading, research, analysis, slides; stateless, JSON in / JSON out). Each runs on your model (Foundry) or on a built-in rules version |
+| `agents/` | FastAPI | 8002 | The **20 agents** (Brief, reading, research, analysis, slides; stateless, JSON in / JSON out). Each runs on your model (Foundry) or on a built-in rules version |
 
 The **orchestrator** (plain Python state machine and job runner) lives in the backend. Agents never call each other; the orchestrator
 calls them in order and keeps all state in the **case workspace** (database + files, see `backend/README.md`). The author does two things:
@@ -25,12 +21,18 @@ are no sign-offs: everything is saved as the author works, the saved draft is th
 
 ## Run it
 
-Windows without Docker (needs Python 3.12+ and Node 20+):
-```
-.\start-all.ps1 -Install     # once: venvs, pip install, npm install
-.\start-all.ps1              # opens three windows
-```
-Then open http://localhost:5173 . API docs: http://localhost:8001/docs and http://localhost:8002/docs .
+Needs Python 3.12+ and Node 20+. No Docker needed. Install once, then start; the app opens at http://localhost:5173 .
+API docs: http://localhost:8001/docs and http://localhost:8002/docs .
+
+| | Windows | macOS (or Linux) |
+|---|---|---|
+| Easiest | double-click `run.bat` (installs what is missing, starts, opens the browser) | double-click `run.command` in Finder, or `./run.command` (first time: `chmod +x run.command start-all.sh`) |
+| Install once | `.\start-all.ps1 -Install` | `./start-all.sh --install` |
+| Start | `.\start-all.ps1` (three windows) | `./start-all.sh` (one terminal, Ctrl+C stops all; logs in `.logs/`) |
+| Python / Node | `winget install Python.Python.3.12 OpenJS.NodeJS.LTS` | `brew install python@3.12 node` |
+
+If PowerShell blocks the script: `powershell -NoProfile -ExecutionPolicy Bypass -File .\start-all.ps1`. Both start scripts free ports 5173, 8001 and 8002 first.
+If pip or npm cannot reach the package index (company network), set the proxy or internal index for pip/npm first.
 
 With Docker: `docker compose up --build`, then open http://localhost:8080 .
 
@@ -40,7 +42,9 @@ cd agents  && pip install -r requirements.txt && uvicorn app.main:app --port 800
 cd backend && pip install -r requirements.txt && uvicorn app.main:app --port 8001 --reload
 cd committee-report-assistant && npm install && npm run dev
 ```
-Tests: `pip install -r requirements-dev.txt && pytest` inside `agents/` (64 tests) or `backend/` (55 tests); the backend tests start the agents service themselves.
+Tests (the backend tests start the agents service themselves): in `agents/` and `backend/`: `pip install -r requirements-dev.txt && python -m pytest -q`
+(agents 85, backend 84 at the moment). Front end: `npm run build` inside `committee-report-assistant/`.
+Whole workflow against the running services: `python e2e/run_e2e.py --url http://localhost:8001` (see below).
 
 ## What is connected today
 
@@ -111,3 +115,24 @@ The request and response models are in `agents/app/schemas.py` and are copied to
 - **CORS.** The backend allows `localhost:5173/4173` and the `null` origin (for opening `dist/index.html` from disk). Remove `null` outside demos (`CORS_ORIGINS`).
 - No login yet. The database has the tables for versions and audit; users and roles are not built.
 - Data from your uploads and the agent inputs/outputs are stored in `backend/data` (also in `agent_runs`). Delete a report and its files and audit trail go with it. Do not commit `backend/data` (it is in `.gitignore`).
+
+## Status and open items
+
+- **Never run against a real Foundry model yet:** the model paths of the 20 agents (including the web search tool and the vision model) were tested with scripted answers only; the e2e run uses the rules fallback. First real run: set up `agents/.env` (see `agents/README.md`), check `http://localhost:8002/health/llm`, run `e2e/run_e2e.py`, and confirm in the Agent log tab that the agents ran in `llm` mode. A silent fallback to `rules` is the main risk.
+- Speech input still uses the browser (Chrome sends audio to Google); replace with Azure Speech in the VW tenant before real data.
+- German wording needs a native-speaker review (VW terminology). The Demo language is not remembered between sessions.
+- Group UI colours and fonts: not applied yet; instructions in `committee-report-assistant/VW_BRANDING.md` (needs the design-system URLs).
+- No login and no roles; SQLite, local folders and threads stand in for PostgreSQL, SharePoint/Exchange/Teams/SAP and a queue (see "Local first, Foundry later").
+
+## Documentation map (keep these current)
+
+| File | What it is for |
+|---|---|
+| `README.md` (this file) | What the product does, how to run it, status and open items |
+| `AGENTS.md` | Standing rules for any coding assistant (Claude, Copilot) working in this repository |
+| `agents/README.md` | The agents, the model setup (Foundry, sign-in, troubleshooting), how to add an agent |
+| `backend/README.md` | Case workspace, workflow endpoints, settings, structure |
+| `committee-report-assistant/README.md` | Front end: screens, Demo and Live mode, language |
+| `committee-report-assistant/VW_BRANDING.md` | The pending task: Group UI colours and fonts |
+
+When behaviour, endpoints, agents, settings or run steps change, update the matching file in the same commit.
