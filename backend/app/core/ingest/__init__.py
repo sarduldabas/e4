@@ -170,6 +170,9 @@ def thumbnail_data_url(blob: bytes, max_side: int = 512) -> str | None:
     return "data:image/jpeg;base64," + base64.b64encode(j[0]).decode() if j else None
 
 
+from .structure import read_structure  # noqa: E402,F401
+
+
 def read_template(data: bytes, name: str = "") -> dict:
     """Structure of a PPT template for the template-analyst: layouts, placeholders, and what each slide holds."""
     import io

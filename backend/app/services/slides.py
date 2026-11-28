@@ -165,7 +165,7 @@ def deck_specs(ctx: Context, rid: str) -> tuple[list[dict], dict[str, bytes], by
                 a = assets.get(b.get("asset_id")) if b["type"] == "image" else None
                 if a and a.key:
                     images[a.id] = ctx.store.get(a.key)
-        tpl = s.query(FileRow).filter_by(report_id=rid, role="template").order_by(FileRow.created_at.desc()).first()
+        tpl = s.query(FileRow).filter(FileRow.report_id == rid, FileRow.role == "template", FileRow.kind.in_(("pptx", "potx"))).order_by(FileRow.created_at.desc()).first()
         tpl_bytes = ctx.store.get(tpl.key) if tpl else None
     return specs, images, tpl_bytes, lang
 
@@ -229,7 +229,7 @@ def deck_view(ctx: Context, rid: str) -> dict:
         titles = {o.key: o.title for o in outline(s, rid)}
         led = Ledger(s, rid, ver)
         d = s.query(Deck).filter_by(report_id=rid, version_no=ver).first()
-        tpl = s.query(FileRow).filter_by(report_id=rid, role="template").first()
+        tpl = s.query(FileRow).filter(FileRow.report_id == rid, FileRow.role == "template", FileRow.kind.in_(("pptx", "potx"))).order_by(FileRow.created_at.desc()).first()
         rows = ordered(s, rid, ver)
         specs = [normalise(x.spec or {"layout": "bullets", "title": x.title, "blocks": [{"slot": "bullets", "type": "bullets", "items": x.bullets}]}, lang)[0] for x in rows]
         _, groups = packed(s, rid, ver, lang, rows, specs)

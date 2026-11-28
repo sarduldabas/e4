@@ -77,8 +77,8 @@ class Orchestrator:
         if role not in ("template", "source", "prior_report"):
             raise ValueError("role must be template, source or prior_report")
         kind = kind_of(name)
-        if role == "template" and kind not in ("pptx", "potx"):
-            raise ValueError("the template must be a .pptx file")
+        if role == "template" and kind not in ("pptx", "potx", "docx", "pdf", "md", "txt"):
+            raise ValueError("the template must be a .pptx (it also gives the look of the slides), or a .docx, .pdf, .md or .txt (it gives the structure only)")
         if kind not in SUPPORTED and role != "template":
             raise ValueError(f"file type .{kind} is not supported (supported: {', '.join(sorted(SUPPORTED))})")
         if len(data) > self.ctx.settings.max_upload_mb * 1024 * 1024:
@@ -123,8 +123,14 @@ class Orchestrator:
                      "info": x.info} for x in s.query(Source).filter_by(report_id=rid).order_by(Source.created_at).all()]
 
     # ------------------------------------------------------------------ checkpoint 1: outline
-    def propose_outline(self, rid: str) -> dict:
-        return outline_svc.propose_outline(self.ctx, rid)
+    def propose_outline(self, rid: str, instructions: str | None = None) -> dict:
+        return outline_svc.propose_outline(self.ctx, rid, instructions)
+
+    def outline_info(self, rid: str) -> dict:
+        return outline_svc.outline_info(self.ctx, rid)
+
+    def set_outline_notes(self, rid: str, text: str) -> dict:
+        return outline_svc.set_outline_notes(self.ctx, rid, text)
 
     def get_outline(self, rid: str) -> list[dict]:
         return outline_svc.get_outline(self.ctx, rid)

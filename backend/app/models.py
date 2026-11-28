@@ -55,6 +55,8 @@ class Report(Base):
     links: Mapped[list] = mapped_column(JSON, default=list)  # public web links named in the brief
     use_web: Mapped[bool | None] = mapped_column(Boolean, default=True, nullable=True)  # web research is on for every report; the author may switch it off
     workspace: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # the front end's own autosaved state
+    outline_notes: Mapped[str | None] = mapped_column(Text, nullable=True)  # the author's extra instructions for the structure of the report
+    outline_info: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # how the template / previous report was read: reading, dropped parts, open points
     deck_style: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # colours, fonts and footer the author changed for the whole deck (core/slides/style.py)
     parent_id: Mapped[str | None] = mapped_column(String(40), nullable=True)
     edited_at: Mapped[datetime] = mapped_column(DateTime, default=now, onupdate=now)
@@ -111,6 +113,10 @@ class OutlineSection(Base):
     suggested_slides: Mapped[int] = mapped_column(Integer, default=1)
     origin: Mapped[str] = mapped_column(String(10), default="agent")  # agent | user
     included: Mapped[bool] = mapped_column(Boolean, default=True)
+    guidance: Mapped[str | None] = mapped_column(Text, nullable=True)  # what the template / previous report shows or asks for in this section
+    basis: Mapped[str | None] = mapped_column(String(200), nullable=True)  # where the section comes from ("Template, slide 4")
+    rationale: Mapped[str | None] = mapped_column(String(400), nullable=True)  # why it is in the structure and at this place
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)  # the author's own comment on the section
 
 
 class InterviewTurn(Base):

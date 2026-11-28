@@ -93,12 +93,12 @@ def main(keep: bool = False, url: str | None = None) -> int:
         check(c.post(f"/api/v1/reports/{rid}/outline/approve").status_code == 409, "cannot approve before the outline exists")
         o = c.post(f"/api/v1/reports/{rid}/outline/propose").json()
         keys = [s["key"] for s in o["sections"]]
-        check(len(keys) == 6 and "management-summary" in keys, f"outline from template: {keys}")
+        check(len(keys) >= 5 and "management-summary" not in keys and o.get("info", {}).get("mode") == "template", f"outline from template: {keys}")
         t0 = c.post(f"/api/v1/reports/{rid}/interview/turn", json={}).json()
         check(bool(t0["next_question"]), f"first question: {t0['next_question']['text'][:70]}")
         t1 = c.post(f"/api/v1/reports/{rid}/interview/turn", json={"text": "Wir empfehlen Option A. Das Gremium soll die Freigabe von 12 Mio € beschließen."}).json()
         check(len(t1["statements"]) >= 1, "statements captured from the interview")
-        sections = [{**s, "included": s["key"] != "management-summary" or True} for s in o["sections"]]
+        sections = list(o["sections"])
         c.put(f"/api/v1/reports/{rid}/outline", json=sections)
         j = c.post(f"/api/v1/reports/{rid}/outline/approve").json()["job_id"]
         res = job(rid, j)

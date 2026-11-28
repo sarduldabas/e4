@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from ..core.calc import CalcError, evaluate
 from ..models import Calculation, Claim, Evidence, Flag, SectionDraft
+from .outline import section_instructions
 from .ctx import (Context, calc_payload, claim_payload, current_claims, draft_of, evidence_refs, get_report, log_event, outline, set_state)
 from .jobs import Progress
 from .retrieval import Index, load_passages
@@ -23,13 +24,15 @@ def run_analyse(ctx: Context, rid: str, prog: Progress, only: list[str] | None =
         base = {"lang": r.lang, "topic": r.topic or r.title, "committee": r.committee or None, "decision_requested": r.decision_requested or "", "description": r.description or "",
                 "outline": [o.title for o in outline(s, rid)]}
         secs = [{"key": o.key, "title": o.title, "purpose": o.purpose, "required_inputs": o.required_inputs} for o in outline(s, rid) if not only or o.key in only]
+        standing = section_instructions(s, rid)  # what the template / previous report and the author say about each section
+    merged = {k: " ".join(x for x in ((instructions or {}).get(k), standing.get(k)) if x) for k in {*standing, *(instructions or {})}}
     index = Index(load_passages(ctx, rid))  # the original text of every source, searchable; each section reads what matters to it
     done = [0]
     prog.update("analysing", 0, len(secs) + 1, f"{len(secs)} Abschnitte analysieren")
 
     def work(sec: dict):
         try:
-            analyse_section(ctx, rid, ver, base, sec, (instructions or {}).get(sec["key"]), index)
+            analyse_section(ctx, rid, ver, base, sec, merged.get(sec["key"]) or None, index)
         finally:
             done[0] += 1
             prog.update("analysing", done[0], len(secs) + 1, f"Abschnitt „{sec['title']}“ fertig")

@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from ..core.slides import normalise, numbers_not_in, scrub
 from . import assets as assets_svc
 from ..models import Asset, Claim, Deck, Flag, SectionDraft, Slide
+from .outline import section_instructions
 from .ctx import Context, claim_payload, current_claims, draft_of, get_report, log_event, outline, set_state
 from .jobs import Progress
 from .numbers import allowed_numbers, section_numbers
@@ -25,6 +26,7 @@ def run_generate(ctx: Context, rid: str, prog: Progress, only: list[str] | None 
         led = Ledger(s, rid, ver)
         have = {x.section_key for x in s.query(Slide).filter_by(report_id=rid, version_no=ver).all()}
         all_secs = outline(s, rid)
+        standing = section_instructions(s, rid)  # what the template / previous report and the author say about each section
         secs = [o for o in all_secs if (o.key in only if only else o.key not in have)]
         approved = {o.key: current_claims(s, rid, ver, o.key, ("approved",)) for o in all_secs}
         drafts = {o.key: draft_of(s, rid, o.key, ver) for o in all_secs}
@@ -46,7 +48,8 @@ def run_generate(ctx: Context, rid: str, prog: Progress, only: list[str] | None 
                          "payload": {**base, "section": {"key": o.key, "title": o.title, "layout": o.layout, "suggested_slides": o.suggested_slides, "headline": d.headline if d else "",
                                                          "claims": [claim_payload(c) for c in claims], "charts": d.charts if d else [], "open_points": d.open_points if d else [],
                                                          "assets": [{"id": a.id, "kind": a.kind, "caption": a.caption, "table": a.table} for a in assets]},
-                                     "instruction": (instructions or {}).get(o.key), "previous_slides": prev if (instructions or {}).get(o.key) else []}})
+                                     "instruction": " ".join(x for x in ((instructions or {}).get(o.key), standing.get(o.key)) if x) or None,
+                                     "previous_slides": prev if (instructions or {}).get(o.key) else []}})
         keep_summary = {x.section_key: x for x in s.query(Slide).filter_by(report_id=rid, version_no=ver).all() if x.section_key in ("_summary", "_decision") and x.user_edited}
         all_claims = [c for o in all_secs for c in approved[o.key]]
         all_allowed = allowed_numbers(all_claims, led.ev, led.calcs)

@@ -1,10 +1,11 @@
 """Stage 1: outline from the template, and the interview."""
 from __future__ import annotations
 
+import json
 import re
 import unicodedata
 
-from ..core.parsers import read_template
+from ..core.ingest import read_structure
 from ..models import Evidence, FileRow, InterviewTurn, OutlineSection, Source
 from .ctx import Context, StateError, get_report, log_event, outline, require_state, set_state
 
@@ -17,40 +18,159 @@ def slugify(text: str) -> str:
 
 def section_view(o: OutlineSection) -> dict:
     return {"key": o.key, "title": o.title, "purpose": o.purpose, "layout": o.layout, "required_inputs": o.required_inputs,
-            "suggested_slides": o.suggested_slides, "origin": o.origin, "included": o.included, "position": o.position}
+            "suggested_slides": o.suggested_slides, "origin": o.origin, "included": o.included, "position": o.position,
+            "guidance": o.guidance or "", "basis": o.basis or "", "rationale": o.rationale or "", "note": o.note or ""}
 
 
-def propose_outline(ctx: Context, rid: str) -> dict:
+MAX_REFERENCES = 2  # templates and previous reports each: the newest ones
+
+
+def _structure_of(ctx: Context, rid: str, f: FileRow) -> dict:
+    """The skeleton of a template / previous report (read in code once, then kept next to the file)."""
+    key = f"reports/{rid}/structure/{f.id}.json"
+    if ctx.store.exists(key):
+        try:
+            return json.loads(ctx.store.get(key))
+        except ValueError:
+            pass
+    st = read_structure(ctx.store.get(f.key), f.name)
+    ctx.store.put(key, json.dumps(st, ensure_ascii=False).encode())
+    return st
+
+
+def references_of(ctx: Context, rid: str) -> list[dict]:
+    with ctx.db.session() as s:
+        files = s.query(FileRow).filter(FileRow.report_id == rid, FileRow.role.in_(["template", "prior_report"])).order_by(FileRow.created_at.desc()).all()
+        picked: list[FileRow] = []
+        for role in ("template", "prior_report"):
+            picked += [f for f in files if f.role == role][:MAX_REFERENCES]
+        picked.sort(key=lambda f: f.created_at)
+        rows = [(f.id, f.role, f.name, f.key) for f in picked]
+    refs = []
+    for fid, role, name, key in rows:
+        with ctx.db.session() as s:
+            f = s.get(FileRow, fid)
+            st = _structure_of(ctx, rid, f)
+        refs.append({"role": role, **{k: v for k, v in st.items() if k != "name"}, "name": name})
+    return refs
+
+
+def _current(rows: list[OutlineSection]) -> list[dict]:
+    return [{"key": o.key, "title": o.title, "purpose": o.purpose or "", "included": o.included, "pinned": o.origin == "user" or bool((o.note or "").strip()), "note": (o.note or "")[:400]} for o in rows]
+
+
+def _mode_of(refs: list[dict]) -> str:
+    roles = {r["role"] for r in refs if r.get("units")}
+    return "both" if len(roles) == 2 else "template" if "template" in roles else "previous" if roles else "topic"
+
+
+def propose_outline(ctx: Context, rid: str, instructions: str | None = None) -> dict:
+    """The structure of the report: from the template and / or a previous report (read in code, interpreted by the template-analyst agent), or from the topic alone.
+    Sections the author added or edited, and the author's comments, are kept; sections the author switched off stay off."""
     with ctx.db.session() as s:
         r = get_report(s, rid)
         require_state(r, "SETUP", "OUTLINE_REVIEW")
-        tpl = s.query(FileRow).filter_by(report_id=rid, role="template").order_by(FileRow.created_at.desc()).first()
-        payload = {"lang": r.lang, "topic": r.topic or r.title, "description": r.description, "committee": r.committee or None, "decision_requested": r.decision_requested or ""}
-        note = None
-        if tpl:
-            try:
-                payload["template"] = read_template(ctx.store.get(tpl.key), tpl.name)
-            except Exception as e:  # noqa: BLE001
-                note = f"template could not be read ({e.__class__.__name__}): standard outline proposed"
-    out = ctx.runner.run("template-analyst", payload, report_id=rid)
+        wishes_changed = instructions is not None and (instructions.strip() or None) != (r.outline_info or {}).get("wishes_used")  # compared with the wishes the last proposal was made with
+        if instructions is not None:
+            r.outline_notes = instructions.strip()[:2000] or None
+        notes_text = r.outline_notes or ""
+        author_order = bool((r.outline_info or {}).get("order_by_author"))
+        current = _current(s.query(OutlineSection).filter_by(report_id=rid).order_by(OutlineSection.position).all())
+        sources = [f.name for f in s.query(FileRow).filter_by(report_id=rid, role="source").limit(30).all()]
+        payload = {"lang": r.lang, "topic": r.topic or r.title, "description": r.description, "committee": r.committee or None, "decision_requested": r.decision_requested or "",
+                   "current_outline": current, "instructions": notes_text, "materials": sources}
+    refs = references_of(ctx, rid)
+    payload["references"] = refs
+    env = ctx.runner.run_env("template-analyst", payload, report_id=rid)
+    out = env["output"]
     with ctx.db.session() as s:
         r = get_report(s, rid)
         require_state(r, "SETUP", "OUTLINE_REVIEW")
-        for o in s.query(OutlineSection).filter_by(report_id=rid, origin="agent").all():
-            s.delete(o)
-        s.flush()
-        kept = {o.key for o in s.query(OutlineSection).filter_by(report_id=rid).all()}
-        pos = max([o.position for o in s.query(OutlineSection).filter_by(report_id=rid).all()] + [-1]) + 1
+        old = s.query(OutlineSection).filter_by(report_id=rid).all()
+        keep_author_order = author_order and not (wishes_changed and env.get("mode") == "llm")  # new wishes may ask for another order: a language model can follow them, the rules cannot
+        by_title = {o.title.strip().lower(): o for o in old}
+        by_key = {o.key: o for o in old}
+        keep: dict[str, OutlineSection] = {}
+        plan = []
         for sec in out["sections"]:
-            if sec["key"] in kept:
-                continue
-            s.add(OutlineSection(report_id=rid, key=sec["key"], position=pos, title=sec["title"], purpose=sec.get("purpose", ""), layout=sec.get("layout"),
-                                 required_inputs=sec.get("required_inputs", []), suggested_slides=sec.get("suggested_slides", 1), origin="agent"))
-            pos += 1
-        set_state(s, r, "OUTLINE_REVIEW")
-        log_event(s, rid, "outline_proposed", sections=len(out["sections"]))
+            row = by_title.get(sec["title"].strip().lower()) or by_key.get(sec["key"])
+            if row is not None and row.id in keep:
+                row = None
+            if row is not None:
+                keep[row.id] = row
+            plan.append((sec, row))
+        for o in old:
+            if o.id not in keep:
+                s.delete(o)
         s.flush()
-        return {"sections": [section_view(o) for o in outline(s, rid, False)], "notes": note or out.get("notes")}
+        used = {o.key for o in keep.values()}
+        items = []
+        for sec, row in plan:
+            if row is None:
+                key, n = sec["key"], 2
+                while key in used:
+                    key, n = f"{sec['key']}-{n}", n + 1
+                used.add(key)
+                row = OutlineSection(report_id=rid, key=key, origin="agent")
+                s.add(row)
+            items.append((sec, row))
+        if keep_author_order:  # the author moved sections by hand: that order stays, new sections go behind the section that precedes them in the proposal
+            mine = [it for o in sorted(keep.values(), key=lambda o: o.position) for it in items if it[1] is o]
+            at, prev = list(mine), None
+            for it in items:
+                if it not in mine:
+                    at.insert(at.index(prev) + 1 if prev in at else 0, it)
+                prev = it
+            items = at
+        for pos, (sec, row) in enumerate(items):
+            row.position = pos
+            if row.origin == "agent" or not row.title:
+                row.title, row.purpose = sec["title"], sec.get("purpose", "")
+            row.layout = sec.get("layout") or row.layout
+            row.required_inputs = sec.get("required_inputs") or row.required_inputs or []
+            row.suggested_slides = sec.get("suggested_slides", row.suggested_slides or 1)
+            row.guidance, row.basis, row.rationale = sec.get("guidance", ""), sec.get("basis", ""), sec.get("rationale", "")
+        r.outline_info = {"order_by_author": keep_author_order, "wishes_used": r.outline_notes, "mode": _mode_of(refs), "reading": out.get("reading", ""), "dropped": out.get("dropped", []), "open_points": out.get("open_points", []), "notes": out.get("notes"),
+                          "agent_mode": env.get("mode"), "references": [{"role": x["role"], "name": x["name"], "kind": x.get("kind", ""), "fill": x.get("fill", ""), "units": x.get("unit_count", 0),
+                                                                           "warnings": x.get("warnings", [])} for x in refs]}
+        set_state(s, r, "OUTLINE_REVIEW")
+        log_event(s, rid, "outline_proposed", sections=len(out["sections"]), mode=r.outline_info["mode"], references=len(refs))
+        s.flush()
+        return {"sections": [section_view(o) for o in outline(s, rid, False)], "info": r.outline_info, "notes": out.get("notes")}
+
+
+def outline_info(ctx: Context, rid: str) -> dict:
+    with ctx.db.session() as s:
+        r = get_report(s, rid)
+        return {"info": r.outline_info, "instructions": r.outline_notes or ""}
+
+
+def set_outline_notes(ctx: Context, rid: str, text: str) -> dict:
+    with ctx.db.session() as s:
+        r = get_report(s, rid)
+        require_state(r, "SETUP", "OUTLINE_REVIEW", "COLLECTING")
+        r.outline_notes = (text or "").strip()[:2000] or None
+        log_event(s, rid, "outline_notes_saved")
+        return {"instructions": r.outline_notes or ""}
+
+
+def section_instructions(s, rid: str) -> dict[str, str]:
+    """What the author and the template / previous report say about each section, as one instruction for the analysis and the slide writing.
+    (Guidance describes what is expected; it is not evidence and no figure in it may be used.)"""
+    r = get_report(s, rid)
+    de = r.lang == "de"
+    out: dict[str, str] = {}
+    for o in outline(s, rid):
+        parts = []
+        if o.guidance:
+            parts.append(("Vorgabe aus Template/Vorbericht (kein Beleg, keine Zahlen daraus übernehmen): " if de else "Guidance from the template / previous report (not evidence, take no figures from it): ") + o.guidance)
+        if (o.note or "").strip():
+            parts.append(("Hinweis des Autors zu diesem Abschnitt: " if de else "Author's note on this section: ") + o.note.strip())
+        if r.outline_notes:
+            parts.append(("Allgemeine Wünsche des Autors zum Bericht: " if de else "The author's general wishes for the report: ") + r.outline_notes)
+        if parts:
+            out[o.key] = " ".join(parts)
+    return out
 
 
 def get_outline(ctx: Context, rid: str) -> list[dict]:
@@ -65,7 +185,9 @@ def update_outline(ctx: Context, rid: str, sections: list[dict]) -> list[dict]:
         r = get_report(s, rid)
         require_state(r, "SETUP", "OUTLINE_REVIEW", "COLLECTING")
         old = {o.key: o for o in s.query(OutlineSection).filter_by(report_id=rid).all()}
+        before = [o.key for o in sorted(old.values(), key=lambda o: o.position)]
         seen: set[str] = set()
+        order: list[str] = []
         for pos, sec in enumerate(sections):
             title = (sec.get("title") or "").strip()
             if not title:
@@ -74,6 +196,7 @@ def update_outline(ctx: Context, rid: str, sections: list[dict]) -> list[dict]:
             while key in seen:
                 key += "-2"
             seen.add(key)
+            order.append(key)
             row = old.get(key)
             if not row:
                 row = OutlineSection(report_id=rid, key=key, origin="user")
@@ -85,11 +208,17 @@ def update_outline(ctx: Context, rid: str, sections: list[dict]) -> list[dict]:
             row.required_inputs = sec.get("required_inputs", row.required_inputs or [])
             row.suggested_slides = max(1, min(int(sec.get("suggested_slides", row.suggested_slides or 1)), 4))
             row.included = bool(sec.get("included", True))
+            if "note" in sec:
+                note = (sec.get("note") or "").strip()[:1000] or None
+                edited = edited or note != (row.note or None)
+                row.note = note
             if edited and row.origin == "agent":
                 row.origin = "user"
         for k, row in old.items():
             if k not in seen:
                 row.included = False  # kept in the ledger, out of the report
+        if [k for k in before if k in seen] != [k for k in order if k in before]:  # the author moved sections: a later proposal keeps that order
+            r.outline_info = {**(r.outline_info or {}), "order_by_author": True}
         log_event(s, rid, "outline_edited", sections=len(seen))
         s.flush()
         return [section_view(o) for o in outline(s, rid, False)]

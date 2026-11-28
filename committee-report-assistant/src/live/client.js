@@ -59,7 +59,9 @@ export const api = {
   assets: (rid) => get(`${R(rid)}/assets`),
   patchAsset: (rid, id, body) => patch(`${R(rid)}/assets/${id}`, body),
   // brief
-  proposeOutline: (rid) => post(`${R(rid)}/outline/propose`),
+  proposeOutline: (rid, instructions) => post(`${R(rid)}/outline/propose`, instructions === undefined ? undefined : { instructions }),
+  outlineInfo: (rid) => get(`${R(rid)}/outline/info`),
+  putOutlineNotes: (rid, text) => put(`${R(rid)}/outline/notes`, { text }),
   outline: (rid) => get(`${R(rid)}/outline`),
   putOutline: (rid, sections) => put(`${R(rid)}/outline`, sections),
   interview: (rid) => get(`${R(rid)}/interview`),

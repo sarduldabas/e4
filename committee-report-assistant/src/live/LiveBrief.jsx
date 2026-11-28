@@ -1,12 +1,13 @@
 // Live brief: the same screen as the demo's (composer, understood chips, material, report structure, strength, quick questions),
 // but every part is real: the text and fields are saved on the server, files are uploaded and read, the structure comes from the template analyst.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ArrowRight, Check, ChevronDown, ChevronUp, Link2, Loader2, Mic, Paperclip, Plus, Sparkles, Square, UploadCloud, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Check, Link2, Loader2, Mic, Paperclip, Plus, Sparkles, Square, UploadCloud, X } from 'lucide-react';
 import { t } from '../i18n.js';
 import { api } from './client.js';
 import { bytes, errText, nf, useAction, useDebouncedEffect } from './kit.jsx';
 import { ActionBar, ProgressRing, SourceIcon } from '../components/ui.jsx';
 import { extKind, SmartChip } from '../components/StageBrief.jsx';
+import StructureCard from './StructureCard.jsx';
 
 const ROLE_LABEL = { source: 'Source', template: 'Template', prior_report: 'Previous report' };
 const SpeechRecognition = typeof window !== 'undefined' ? window.SpeechRecognition || window.webkitSpeechRecognition : undefined;
@@ -31,7 +32,10 @@ export default function LiveBrief({ rid, c, reload, lang, toast, go, autoVoice }
   const [linkText, setLinkText] = useState('');
   const [drag, setDrag] = useState(false);
   const [uploading, setUploading] = useState(0);
-  const [editOutline, setEditOutline] = useState(null);
+  const [info, setInfo] = useState(null);         // how the template / previous report was read
+  const [wishes, setWishes] = useState('');         // the author's general wishes for the structure
+  const [wishesUsed, setWishesUsed] = useState('');   // the wishes the current structure was made with
+  const persisted = useRef('');
   const dirty = useRef(false);
   const outlineDirty = useRef(false);
   const tried = useRef(false);
@@ -43,6 +47,7 @@ export default function LiveBrief({ rid, c, reload, lang, toast, go, autoVoice }
     api.committees().then(setCommittees).catch(() => {});
     api.files(rid).then(setFiles).catch(() => {});
     api.outline(rid).then((o) => { setSecs(o); tried.current = o.length > 0; }).catch(() => setSecs([]));
+    api.outlineInfo(rid).then((r) => { setInfo(r.info); setWishes(r.instructions || ''); setWishesUsed(r.instructions || ''); persisted.current = r.instructions || ''; }).catch(() => {});
   }, [rid]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ----- save the brief as it is typed -----
@@ -66,12 +71,20 @@ export default function LiveBrief({ rid, c, reload, lang, toast, go, autoVoice }
   }, [f?.text, f?.decision, f?.topic, f?.committee, JSON.stringify(f?.links), files.length, f?.web, JSON.stringify(answers), lang], 900, !!f);
 
   // ----- the structure: made once the topic is clear, as the demo shows it from the start -----
-  const propose = () => run('prop', async () => { await save(); const r = await api.proposeOutline(rid); setSecs(r.sections); outlineDirty.current = false; await reload(); });
+  const latest = useRef({});
+  latest.current = { secs, wishes };               // a proposal started from an upload must see the newest edits, not those of the render that started it
+  const propose = () => run('prop', async () => {
+    if (topic.length >= 3) await save();
+    const { secs: mine, wishes: w } = latest.current;
+    if (outlineDirty.current && mine) { await api.putOutline(rid, mine); outlineDirty.current = false; }  // the author's own edits go first, so the proposal keeps them
+    const r = await api.proposeOutline(rid, w.trim());
+    setSecs(r.sections); setInfo(r.info); setWishesUsed(w.trim()); persisted.current = w.trim(); outlineDirty.current = false; await reload();
+  });
+  const saveWishes = () => { const w = wishes.trim(); if (w !== persisted.current) { persisted.current = w; api.putOutlineNotes(rid, w).catch(() => {}); } };
   const ready = topic.length >= 3 && ((f?.text || '').trim().length >= 20 || files.length > 0);
   useDebouncedEffect(() => { tried.current = true; propose(); }, [ready, files.length], 2200, open && ready && secs !== null && secs.length === 0 && !tried.current && !busy);
-  useDebouncedEffect(() => run('osave', async () => { await api.putOutline(rid, secs); outlineDirty.current = false; }), [JSON.stringify(secs)], 900, outlineDirty.current && !!secs && open);
+  useDebouncedEffect(() => run('osave', async () => { const sent = JSON.stringify(secs); const out = await api.putOutline(rid, secs); if (JSON.stringify(secs) === sent) { outlineDirty.current = false; setSecs(out); } }), [JSON.stringify(secs)], 900, outlineDirty.current && !!secs && open);
   const editSecs = (fn) => { outlineDirty.current = true; setSecs((s) => fn(s.map((x) => ({ ...x })))); };
-  const move = (i, d) => editSecs((s) => { const j = i + d; if (j >= 0 && j < s.length) [s[i], s[j]] = [s[j], s[i]]; return s; });
 
   // ----- files -----
   const upload = async (list, role = 'source') => {
@@ -80,8 +93,9 @@ export default function LiveBrief({ rid, c, reload, lang, toast, go, autoVoice }
       try { await api.upload(rid, file, role); } catch (e) { toast(`${file.name}: ${errText(e)}`, 'warn'); }
     }
     setFiles(await api.files(rid)); setUploading((n) => n - 1); reload();
+    if (role !== 'source') { toast(t(role === 'template' ? 'Reading your template and updating the structure…' : 'Reading your previous report and updating the structure…')); propose(); }
   };
-  const removeFile = (fl) => run(fl.id, async () => { await api.deleteFile(rid, fl.id); setFiles(await api.files(rid)); reload(); });
+  const removeFile = (fl) => run(fl.id, async () => { await api.deleteFile(rid, fl.id); setFiles(await api.files(rid)); reload(); if (fl.role !== 'source') propose(); });
   const addLink = () => { const v = linkText.trim(); if (!v) return; edit((x) => ({ links: [...x.links, v] })); setLinkText(''); setLinkOpen(false); };
 
   // ----- voice (the browser's own speech input) -----
@@ -170,7 +184,7 @@ export default function LiveBrief({ rid, c, reload, lang, toast, go, autoVoice }
                 </span>
                 {dateText && <span className="smart-chip found static"><span className="sc-label">{t('Committee date')}</span><span className="sc-value">{dateText}</span><Check size={13} strokeWidth={2.4} className="sc-ok" /></span>}
                 {chip('decision', 'Decision requested', 'Add decision', f.decision, (v) => edit({ decision: v }))}
-                <button type="button" className={`smart-chip ${templateName ? 'found' : 'missing'}`} disabled={!open} onClick={() => fileRefs.template.current?.click()} title={t('Upload template (.pptx)')}>
+                <button type="button" className={`smart-chip ${templateName ? 'found' : 'missing'}`} disabled={!open} onClick={() => fileRefs.template.current?.click()} title={t('Upload a template (.pptx, .docx, .pdf)')}>
                   <span className="sc-label">{t('Template')}</span><span className="sc-value">{templateName || t('Choose template')}</span>{templateName ? <Check size={13} strokeWidth={2.4} className="sc-ok" /> : <Plus size={13} />}
                 </button>
               </div>
@@ -189,7 +203,7 @@ export default function LiveBrief({ rid, c, reload, lang, toast, go, autoVoice }
                   {' '}{t('·')} <button type="button" className="textlink" disabled={!open} onClick={() => fileRefs.prior_report.current?.click()}>{t('add a previous report')}</button></span>
               </div>
               {Object.entries(fileRefs).map(([role, ref]) => (
-                <input key={role} ref={ref} type="file" hidden multiple={role === 'source'} accept={role === 'template' ? '.pptx,.potx' : undefined} onChange={(e) => { upload(e.target.files, role); e.target.value = ''; }} />
+                <input key={role} ref={ref} type="file" hidden multiple={role === 'source'} accept={role === 'template' ? '.pptx,.potx,.docx,.pdf,.md,.txt' : undefined} onChange={(e) => { upload(e.target.files, role); e.target.value = ''; }} />
               ))}
             </div>
             {linkOpen && (
@@ -227,32 +241,8 @@ export default function LiveBrief({ rid, c, reload, lang, toast, go, autoVoice }
             </div>
           </section>
 
-          <section className="card pad">
-            <div className="card-head"><h2>{t('Report structure')}</h2>
-              <span className="muted small">{secs.length ? `${t('{n} sections', { n: included })}` : ''}{open && secs.length > 0 && <> · <button className="textlink" disabled={!!busy} onClick={propose}>{busy === 'prop' ? t('Working…') : t('Propose again')}</button></>}</span></div>
-            <p className="muted small tight">{t('Taken from your template. Reorder, rename or leave out sections. The analysis follows this structure.')}</p>
-            {secs.length === 0 ? (
-              <p className="muted small">{busy === 'prop' ? <><Loader2 size={14} className="spin" /> {t('Working…')}</> : t('The structure appears here as soon as the topic is clear. It comes from your template, or from the topic and the committee.')}</p>
-            ) : (
-              <ol className="outline">
-                {secs.map((o, i) => (
-                  <li key={o.key || i} className={o.included ? '' : 'off'}>
-                    <span className="o-num">{String(i + 1).padStart(2, '0')}</span>
-                    <input type="checkbox" checked={o.included} disabled={!open} onChange={(e) => editSecs((x) => { x[i].included = e.target.checked; return x; })} aria-label={t('Include {title}', { title: o.title })} />
-                    {editOutline === i ? (
-                      <input className="o-edit" autoFocus value={o.title} onChange={(e) => editSecs((x) => { x[i].title = e.target.value; return x; })} onBlur={() => setEditOutline(null)} onKeyDown={(e) => e.key === 'Enter' && setEditOutline(null)} aria-label={t('Section title')} />
-                    ) : (
-                      <button type="button" className="o-title" disabled={!open} onClick={() => setEditOutline(i)} title={t('Click to rename')}>{o.title}</button>
-                    )}
-                    <span className="o-move">
-                      <button className="iconbtn sm" disabled={!open || i === 0} onClick={() => move(i, -1)} aria-label={t('Move up')}><ChevronUp size={15} /></button>
-                      <button className="iconbtn sm" disabled={!open || i === secs.length - 1} onClick={() => move(i, 1)} aria-label={t('Move down')}><ChevronDown size={15} /></button>
-                    </span>
-                  </li>
-                ))}
-              </ol>
-            )}
-          </section>
+          <StructureCard open={open} secs={secs} editSecs={editSecs} busy={busy} propose={propose} info={info} wishes={wishes} setWishes={setWishes} saveWishes={saveWishes}
+            wishesChanged={wishes.trim() !== wishesUsed && secs.length > 0} />
         </div>
 
         <aside className="brief-side">

@@ -196,7 +196,7 @@ def test_http_envelope_and_validation():
     assert len(agents) == 19 and sum(a["id"] == "brief" for a in agents) == 1
     r = client.post("/v1/agents/template-analyst/run", json={"lang": "en", "topic": "x"})
     body = r.json()
-    assert r.status_code == 200 and body["mode"] == "rules" and len(body["output"]["sections"]) == 7
+    assert r.status_code == 200 and body["mode"] == "rules" and len(body["output"]["sections"]) == 6
     assert client.post("/v1/agents/verifier/run", json={}).status_code == 422
     assert client.post("/v1/agents/ghost/run", json={}).status_code == 404
     assert "properties" in client.get("/v1/agents/verifier/schema").json()["output"]
@@ -398,3 +398,84 @@ def test_edit_planner_keeps_only_valid_ops_within_the_scope():
     assert next(o for o in out.ops if o.op == "move_slide").to_index == 6 and out.notes == ["Animationen sind nicht möglich."]
     empty = AgentRunner(Scripted({"ops": []})).run(EditPlanner(), _plan_input("mach es besser")).output
     assert not empty.ops and empty.clarification
+
+
+# ---------------------------------------------------------------------------------------------- the structure of a new report (template-analyst)
+def _unit(n, title, **kw):
+    from app.agents.template_analyst import RefUnit
+    return RefUnit(n=n, title=title, **kw)
+
+
+def _template_ref():
+    from app.agents.template_analyst import Reference
+    units = [_unit(1, "FAKOM Standard Template", layout="Title Slide"), _unit(2, "Management Summary", instructions=["Platzhalter"]), _unit(3, "Ausgangslage", instructions=["[Beschreiben Sie Anlass und Situation]"]),
+             _unit(4, "Optionsvergleich", table_headers=[["Option", "Kosten", "Laufzeit"]], charts=["column: Kosten je Option"]), _unit(5, "Risiken", instructions=["Bitte hier die Risiken eintragen"]),
+             _unit(6, "Verdeckte Hinweise", hidden=True), _unit(7, "Empfehlung"), _unit(8, "Vielen Dank")]
+    return Reference(role="template", name="vorlage.pptx", kind="pptx", fill="empty", unit_count=8, units=units, layouts=["Title Slide", "Content"])
+
+
+def _prior_ref():
+    from app.agents.template_analyst import Reference
+    units = [_unit(1, "1 Ausgangslage", level=1, page=2, body=["Der Vertrag mit Altlieferant läuft aus."], words=200), _unit(2, "1.1 Marktumfeld", level=2, page=3, words=90),
+             _unit(3, "2 Qualifizierung Lieferant X", level=1, page=5, body=["Audit in Ungarn."], words=150), _unit(4, "3 Kosten und Wirtschaftlichkeit", level=1, page=7, words=220, figures=14),
+             _unit(5, "4 Risiken", level=1, page=9, words=180), _unit(6, "5 Empfehlung", level=1, page=11, words=120)]
+    return Reference(role="prior_report", name="bericht_2025.docx", kind="docx", fill="filled", unit_count=6, units=units)
+
+
+def test_an_empty_template_gives_its_sections_in_order_with_guidance_and_the_automatic_slides_left_out():
+    from app.agents.template_analyst import TemplateAnalyst, TemplateAnalystInput
+    out = TemplateAnalyst().rules(TemplateAnalystInput(lang="de", topic="Dual Sourcing", references=[_template_ref()]))
+    assert [s.title for s in out.sections] == ["Ausgangslage", "Optionsvergleich", "Risiken", "Empfehlung"]  # no cover, no summary, no hidden slide, no thank-you
+    opt = out.sections[1]
+    assert opt.units == ["T1:4"] and opt.basis == "Vorlage, Folie 4" and any("Option · Kosten · Laufzeit" in x for x in opt.required_inputs) and any("Diagramm" in x for x in opt.required_inputs)
+    assert "Anlass und Situation" in out.sections[0].purpose + " ".join(out.sections[0].required_inputs) + out.sections[0].guidance
+    reasons = {d.title: d.reason for d in out.dropped}
+    assert "Management Summary" in reasons and "automatisch" in reasons["Management Summary"] and "Vielen Dank" in reasons and "Verdeckte Hinweise" in reasons
+    assert out.reading and any("ausgeblendet" in p for p in out.open_points)
+
+
+def test_a_previous_report_gives_its_chapters_not_its_subheadings():
+    from app.agents.template_analyst import TemplateAnalyst, TemplateAnalystInput
+    out = TemplateAnalyst().rules(TemplateAnalystInput(lang="en", topic="x", references=[_prior_ref()]))
+    titles = [s.title for s in out.sections]
+    assert "1.1 Marktumfeld" not in " ".join(titles) and len(titles) == 5
+    assert out.sections[0].basis == "Previous report, p. 2" and "In the previous report" in out.sections[0].guidance
+
+
+def test_the_template_governs_and_the_previous_report_only_adds_hints():
+    from app.agents.template_analyst import TemplateAnalyst, TemplateAnalystInput
+    out = TemplateAnalyst().rules(TemplateAnalystInput(lang="de", topic="x", references=[_template_ref(), _prior_ref()]))
+    assert [s.title for s in out.sections] == ["Ausgangslage", "Optionsvergleich", "Risiken", "Empfehlung"]
+    assert any("Qualifizierung Lieferant X" in p for p in out.open_points)
+
+
+def test_without_any_reference_the_standard_structure_has_no_summary_section():
+    from app.agents.template_analyst import TemplateAnalyst, TemplateAnalystInput
+    out = TemplateAnalyst().rules(TemplateAnalystInput(lang="de", topic="x"))
+    assert len(out.sections) == 6 and all(s.basis and s.rationale for s in out.sections) and not any("summary" in s.key for s in out.sections)
+
+
+def test_the_model_is_asked_again_when_a_part_of_the_template_is_neither_used_nor_dropped_and_the_order_is_broken():
+    from app.agents.template_analyst import TemplateAnalyst, TemplateAnalystInput
+    inp = TemplateAnalystInput(lang="de", topic="Dual Sourcing", references=[_template_ref()])
+
+    def sec(key, title, units, inputs=("Kosten je Option", "Termine")):
+        return {"key": key, "title": title, "purpose": f"Das Gremium über {title} informieren", "required_inputs": list(inputs), "basis": "Template", "units": units}
+    bad = {"sections": [sec("a", "Optionsvergleich", ["T1:4"]), sec("b", "Ausgangslage", ["T1:3"]), sec("c", "Risiken", ["T1:5"])], "dropped": [], "reading": "x", "open_points": []}  # order wrong, 7 missing
+    good = {"sections": [sec("a", "Ausgangslage", ["T1:3"]), sec("b", "Optionsvergleich", ["T1:4"]), sec("c", "Risiken", ["T1:5"]), sec("d", "Empfehlung", ["T1:7"])],
+            "dropped": [{"title": "FAKOM", "units": ["T1:1"], "reason": "Deckblatt"}, {"title": "Management Summary", "units": ["T1:2"], "reason": "automatisch"},
+                        {"title": "Verdeckte", "units": ["T1:6"], "reason": "hidden"}, {"title": "Dank", "units": ["T1:8"], "reason": "Abschluss"}], "reading": "Leeres Template.", "open_points": []}
+    fake = Scripted(bad, good)
+    out = AgentRunner(fake).run(TemplateAnalyst(), inp).output
+    assert [s.title for s in out.sections] == ["Ausgangslage", "Optionsvergleich", "Risiken", "Empfehlung"] and len(fake.calls) == 2
+    asked = fake.calls[1][1]
+    assert "Problems with the previous attempt" in asked and "T1:7" in asked and "order of template" in asked
+
+
+def test_sections_the_author_added_stay_even_if_the_model_forgets_them_and_automatic_sections_are_removed():
+    from app.agents.template_analyst import CurrentSection, TemplateAnalyst, TemplateAnalystInput, TemplateAnalystOutput, OutlineSection
+    inp = TemplateAnalystInput(lang="de", topic="x", current_outline=[CurrentSection(key="a", title="Ausgangslage"), CurrentSection(key="m", title="Marktanteile in China", pinned=True, purpose="Zeigt die Lage"),
+                                                                    CurrentSection(key="r", title="Risiken")])
+    out = TemplateAnalystOutput(sections=[OutlineSection(key="s", title="Management Summary"), OutlineSection(key="a", title="Ausgangslage"), OutlineSection(key="r", title="Risiken")])
+    res = TemplateAnalyst().clean(inp, out)
+    assert [s.title for s in res.sections] == ["Ausgangslage", "Marktanteile in China", "Risiken"] and any(d.title == "Management Summary" for d in res.dropped)

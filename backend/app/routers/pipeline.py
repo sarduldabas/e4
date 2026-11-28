@@ -31,6 +31,15 @@ class SectionIn(BaseModel):
     required_inputs: list[str] = Field(default_factory=list)
     suggested_slides: int = 1
     included: bool = True
+    note: str | None = Field(default=None, max_length=1000)  # the author's comment on the section
+
+
+class ProposeIn(BaseModel):
+    instructions: str | None = Field(default=None, max_length=2000)  # the author's wishes for the structure (saved with the report)
+
+
+class NotesIn(BaseModel):
+    text: str = Field(default="", max_length=2000)
 
 
 class TurnIn(BaseModel):
@@ -116,9 +125,19 @@ def sources(rid: str, request: Request):
 
 
 # --- checkpoint 1
-@router.post("/outline/propose", summary="Template-analyst: propose the outline")
-def propose(rid: str, request: Request):
-    return orch(request).propose_outline(rid)
+@router.post("/outline/propose", summary="Template-analyst: propose the structure from the template and / or a previous report, or from the topic. Sections the author added or edited stay")
+def propose(rid: str, request: Request, body: ProposeIn | None = None):
+    return orch(request).propose_outline(rid, body.instructions if body else None)
+
+
+@router.get("/outline/info", summary="How the template / previous report was read (reading, parts left out, open points) and the author's instructions for the structure")
+def outline_info(rid: str, request: Request):
+    return orch(request).outline_info(rid)
+
+
+@router.put("/outline/notes", summary="Save the author's instructions for the structure")
+def outline_notes(rid: str, body: NotesIn, request: Request):
+    return orch(request).set_outline_notes(rid, body.text)
 
 
 @router.get("/outline")
@@ -128,7 +147,7 @@ def get_outline(rid: str, request: Request):
 
 @router.put("/outline", summary="Save the user's edited outline")
 def put_outline(rid: str, sections: list[SectionIn], request: Request):
-    return orch(request).update_outline(rid, [s.model_dump() for s in sections])
+    return orch(request).update_outline(rid, [s.model_dump(exclude_unset=True) for s in sections])
 
 
 @router.get("/interview")

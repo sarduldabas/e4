@@ -341,3 +341,39 @@ select.lv-in { width: auto; height: 38px; padding-block: 0; }
 .lv-drawer-body { overflow: auto; flex: 1; }
 .lv-library { display: flex; flex-direction: column; gap: 12px; }
 .lv-apply { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 12px; border-radius: 12px; background: var(--accent-soft); border: 1px solid var(--accent-line-2); font-size: 13.5px; }
+
+/* ---- report structure (brief stage): drag and drop, comments, how the files were read ---- */
+.st-card .st-read { margin: 12px 0 6px; border: 1px solid var(--accent-line, var(--line)); background: var(--accent-soft); border-radius: 12px; }
+.st-read-h { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 14px; font-size: 14px; color: var(--accent-ink); text-align: left; }
+.st-read-b { padding: 0 14px 12px; display: flex; flex-direction: column; gap: 8px; font-size: 14px; line-height: 1.45; }
+.st-refs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
+.st-reading { margin: 0; color: var(--ink-2); }
+.st-sub { margin: 2px 0 2px; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; color: var(--ink-3); }
+.st-list { margin: 0; padding-left: 18px; list-style: disc; display: flex; flex-direction: column; gap: 2px; color: var(--ink-2); }
+.st-list-o { margin-top: 12px; display: flex; flex-direction: column; }
+.st-row { position: relative; padding: 8px 4px; border-top: 1px solid var(--line); }
+.st-row:first-child { border-top: 0; }
+.st-row.off .o-title { color: var(--ink-3); text-decoration: line-through; }
+.st-row.dragging { opacity: .45; }
+.st-row.drop-before::before, .st-row.drop-after::after { content: ''; position: absolute; left: 0; right: 0; height: 3px; border-radius: 3px; background: var(--accent); }
+.st-row.drop-before::before { top: -2px; }
+.st-row.drop-after::after { bottom: -2px; }
+.st-main { display: flex; align-items: center; gap: 10px; }
+.st-grip { display: inline-flex; cursor: grab; color: var(--ink-3); padding: 4px 2px; border-radius: 6px; }
+.st-grip:hover { background: var(--sunken); color: var(--ink-2); }
+.st-grip:active { cursor: grabbing; }
+.st-main input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; }
+.st-tools { display: flex; align-items: center; opacity: .55; transition: opacity .12s; }
+.st-row:hover .st-tools, .st-row:focus-within .st-tools { opacity: 1; }
+.st-tools .iconbtn.has { color: var(--accent); opacity: 1; }
+.st-why { margin: 2px 0 0 62px; font-size: 12.5px; line-height: 1.4; color: var(--ink-3); }
+.st-basis { display: inline-block; padding: 1px 8px; border-radius: 999px; background: var(--sunken); color: var(--ink-2); font-weight: 500; margin-right: 4px; }
+.st-note-view { margin: 4px 0 0 62px; font-size: 13px; color: var(--accent-ink); display: flex; gap: 6px; align-items: flex-start; }
+.st-note { margin: 6px 0 2px 62px; display: flex; flex-direction: column; gap: 6px; }
+.st-note textarea, .st-wishes textarea { width: 100%; border: 1px solid var(--line-strong, var(--line)); border-radius: 10px; padding: 8px 10px; font: inherit; font-size: 14px; resize: vertical; background: var(--surface); }
+.st-note textarea:focus, .st-wishes textarea:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+.st-add { display: flex; align-items: center; gap: 8px; padding: 8px 4px 8px 28px; border-top: 1px dashed var(--accent); color: var(--accent); }
+.st-add input { flex: 1; border: 1px solid var(--accent); border-radius: 8px; padding: 6px 10px; outline: 0; font: inherit; color: var(--ink); background: var(--surface); }
+.st-addbtn { margin: 6px 0 0 28px; }
+.st-wishes { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.st-wishes label { font-size: 14px; }
