@@ -143,10 +143,6 @@ export default function LiveBrief({ rid, c, reload, lang, toast, go, autoVoice }
         <p className="eyebrow">{t('Step 1 of 2 · Brief')}</p>
         <h1 className="display lg">{t('Tell me what you are')} <em>{t('presenting.')}</em></h1>
         <p className="lede">{t('Speak or type, the way you would brief a colleague. Drop in whatever you have. I organise it.')}</p>
-        <div className="expect">
-          <div><span className="expect-k">{t('From you')}</span><span>{t('A few sentences and your material. About two minutes.')}</span></div>
-          <div><span className="expect-k">{t('Then')}</span><span>{t('I analyse everything and show you what I found. Nothing is final.')}</span></div>
-        </div>
       </header>
 
       {!open && <div className="banner"><Check size={18} /><div><strong>{t('The draft has been made')}</strong><span>{t('The brief is locked once the draft is made. Change the draft itself with Ask AI or directly on the slides.')}</span></div><button className="btn primary sm" onClick={() => go('draft')}>{t('To the draft')}</button></div>}

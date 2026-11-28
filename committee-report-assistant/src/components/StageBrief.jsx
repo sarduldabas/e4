@@ -180,10 +180,6 @@ export default function StageBrief({ ws, assessment, setBrief, briefChanged, onS
         <p className="eyebrow">{t("Step 1 of 2 · Brief")}</p>
         <h1 className="display lg">{t("Tell me what you are")} <em>{t("presenting.")}</em></h1>
         <p className="lede">{t("Speak or type, the way you would brief a colleague. Drop in whatever you have. I organise it.")}</p>
-        <div className="expect">
-          <div><span className="expect-k">{t("From you")}</span><span>{t("A few sentences and your material. About two minutes.")}</span></div>
-          <div><span className="expect-k">{t("Then")}</span><span>{t("I analyse everything and show you what I found. Nothing is final.")}</span></div>
-        </div>
       </header>
 
       <div className="brief-grid">
