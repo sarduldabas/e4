@@ -62,7 +62,7 @@ def run_generate(ctx: Context, rid: str, prog: Progress, only: list[str] | None 
         all_claims = [c for o in all_secs for c in approved[o.key]]
         all_allowed = allowed_numbers(all_claims, led.ev, led.calcs)
     steps = len(work) + 3
-    prog.update("storyline", 0, steps, "Storyline planen")
+    prog.update("storyline", 0, steps, ("Storyline planen", "Planning the storyline"))
     story = ctx.runner.run("storyline-architect", arch_in, report_id=rid)
     per = story.get("slides_per_section", {})
     plans = {p["key"]: p for p in story.get("section_plans", [])}
@@ -77,14 +77,14 @@ def run_generate(ctx: Context, rid: str, prog: Progress, only: list[str] | None 
                                  "challenges": f.get("challenges", []), "previous_visuals": [plans.get(k, {}).get("visual", "") for k in order[max(0, i - 2):i]]}}
         return w["key"], write_section(ctx, rid, payload, w["allowed"], lang)
 
-    prog.update("writing slides", 1, steps, f"{len(work)} Abschnitte")
+    prog.update("writing slides", 1, steps, (f"{len(work)} Abschnitte", f"Writing {len(work)} sections"))
     done = [1]
     results: dict[str, list[dict]] = {}
 
     def run_one(w):
         out = write(w)
         done[0] += 1
-        prog.update("writing slides", done[0], steps, f"Abschnitt „{w['title']}“ fertig")
+        prog.update("writing slides", done[0], steps, (f"Abschnitt „{w['title']}“ fertig", f"Section “{w['title']}” done"))
         return out
     with ThreadPoolExecutor(max_workers=max(1, ctx.settings.parallel_sections)) as pool:
         for key, specs in pool.map(run_one, work):
@@ -115,7 +115,7 @@ def run_generate(ctx: Context, rid: str, prog: Progress, only: list[str] | None 
         d = s.query(Deck).filter_by(report_id=rid, version_no=ver).first()
         if d:
             d.storyline = {"deck_title": story.get("deck_title"), "slides_per_section": per, "section_plans": story.get("section_plans", [])}
-    prog.update("building file", steps - 1, steps, "PowerPoint erstellen")
+    prog.update("building file", steps - 1, steps, ("PowerPoint erstellen", "Building the PowerPoint file"))
     build_deck_file(ctx, rid)
     try:  # a picture the author chose must be on a slide, whatever the writer thought of it
         from . import pictures

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
 from ..core.connectors import CATALOG, KINDS
@@ -151,7 +152,7 @@ class _Round:
                               "excerpt": self._excerpt.get(src.id, "") if hasattr(self, "_excerpt") else ""})
         decisions: dict[str, dict] = {}
         if cands:
-            self.prog.update("screening", None, None, f"{len(cands)} Kandidaten bewerten")
+            self.prog.update("screening", None, None, (f"{len(cands)} Kandidaten bewerten", f"Screening {len(cands)} candidates"))
             out = ctx.runner.run("source-screener", {**self.base, "sections": self.sections, "candidates": cands}, report_id=rid)
             decisions = {d["candidate_id"]: d for d in out["decisions"]}
         with ctx.db.session() as s:
@@ -165,9 +166,10 @@ class _Round:
                     src.reason = "vom Nutzer angegeben" if self.lang == "de" else "provided by the user"
         with ctx.db.session() as s:
             todo = [(x.id, x.kind, x.title, x.ref) for x in s.query(Source).filter_by(report_id=rid, status="selected").all()]
-        self.prog.update("reading", None, None, f"{len(todo)} Quellen lesen")
+        self.prog.update("reading", None, None, (f"{len(todo)} Quellen lesen", f"Reading {len(todo)} sources"))
+        self.prog.sub("sources", 0, len(todo))
         new_ids: list[str] = []
-        for sid, kind, title, ref in todo:
+        for n, (sid, kind, title, ref) in enumerate(todo, 1):
             try:
                 with ctx.db.session() as s:
                     src = s.get(Source, sid)
@@ -195,6 +197,7 @@ class _Round:
                     src.status, src.error = "failed", f"{e.__class__.__name__}: {e}"[:280]
                     src.info = {"status": "failed", "warnings": [str(e)[:200]]}
                     log_event(s, rid, "source_failed", source=src.title, error=str(e)[:200])
+            self.prog.sub("sources", n, len(todo))
         self.parsed += new_ids
         return self.extract(new_ids)
 
@@ -220,7 +223,10 @@ class _Round:
                     src.info = info
             for b in _batches(chunks, ctx.settings.extract_batch_chars):
                 jobs.append((sid, title, b))
-        self.prog.update("extracting", None, None, f"{len(jobs)} Textabschnitte auswerten")
+        self.prog.update("extracting", None, None, (f"{len(jobs)} Textabschnitte auswerten", f"Extracting findings from {len(jobs)} text passages"))
+        self.prog.sub("passages", 0, len(jobs))
+        counter = [0]
+        count_lock = threading.Lock()
 
         def run(job):
             sid, title, chunks = job
@@ -228,6 +234,10 @@ class _Round:
                 return sid, ctx.runner.run("evidence-extractor", {**self.base, "sections": self.sections, "document_id": sid, "document_name": title, "chunks": chunks, "max_items": 80}, report_id=rid), None
             except Exception as e:  # noqa: BLE001  the other batches continue
                 return sid, None, f"{e.__class__.__name__}: {e}"[:200]
+            finally:
+                with count_lock:
+                    counter[0] += 1
+                    self.prog.sub("passages", counter[0], len(jobs))
 
         with ThreadPoolExecutor(max_workers=max(1, ctx.settings.parallel_calls)) as pool:
             results = list(pool.map(run, jobs))
@@ -276,7 +286,7 @@ class _Round:
                     stats["connector_hits"] += 1
         web_queries = [q for q in plan["queries"] if q["kind"] == "web"][:12]
         if web_queries:
-            self.prog.update("searching", None, None, f"{len(web_queries)} Websuchen")
+            self.prog.update("searching", None, None, (f"{len(web_queries)} Websuchen", f"{len(web_queries)} web searches"))
             stats["web_queries"] = len(web_queries)
             try:
                 docs, cited, note, mode = _web_search(ctx, rid, self.base, self.sections, web_queries, self.known_refs)
@@ -360,23 +370,23 @@ def run_collect(ctx: Context, rid: str, prog: Progress, only: list[str] | None =
     kinds = ["files"] + [k for k in KINDS[1:] if ctx.connectors[k].available()]
 
     # 0. what must this report prove? (case, core question, options, per section the questions it must answer): research and extraction aim at it
-    prog.update("planning", 0, 8, "Analyse planen")
+    prog.update("planning", 0, 8, ("Analyse planen", "Planning the analysis"))
     rnd.brief = frame_svc.build(ctx, rid, "frame", sections)
     rnd.sections = frame_svc.enrich(sections, rnd.brief)
 
     # 1. the author's own material first
-    prog.update("reading", 0, 8, "Eigenes Material lesen")
+    prog.update("reading", 0, 8, ("Eigenes Material lesen", "Reading your own material"))
     rnd.add_own(uploads, links)
     own = rnd.process()
 
     # 2. plan for this topic, with the own material known (and the brief sharpened by what it covers)
-    prog.update("planning", 2, 8, "Recherche planen")
+    prog.update("planning", 2, 8, ("Recherche planen", "Planning the research"))
     rnd.refine()
     plan = _plan(ctx, rid, rnd, info, kinds, web_ok, "initial", 1, [])
     asked = [q["query"] for q in plan["queries"]]
 
     # 3. carry out the plan
-    prog.update("searching", 3, 8, f"{len(plan['queries'])} Suchanfragen")
+    prog.update("searching", 3, 8, (f"{len(plan['queries'])} Suchanfragen", f"{len(plan['queries'])} search queries"))
     stats = rnd.execute(plan)
     got = rnd.process()
     with ctx.db.session() as s:
@@ -387,7 +397,7 @@ def run_collect(ctx: Context, rid: str, prog: Progress, only: list[str] | None =
     rnd.refine()  # which questions are still open after the first search
     ran_gap = False
     for n in range(2, 2 + max(0, ctx.settings.gap_rounds)):
-        prog.update("gaps", 5, 8, "Lücken schließen")
+        prog.update("gaps", 5, 8, ("Lücken schließen", "Closing the gaps"))
         gap = _plan(ctx, rid, rnd, info, kinds, web_ok, "gaps", n, asked)
         if gap.get("enough") or not gap["queries"]:
             with ctx.db.session() as s:
@@ -405,9 +415,9 @@ def run_collect(ctx: Context, rid: str, prog: Progress, only: list[str] | None =
         log_event(s, rid, "collected", sources=len(rnd.parsed), evidence=rnd.added, skipped_chunks=rnd.skipped_total)
 
     # 5. asset library
-    prog.update("assets", 6, 8, "Bilder prüfen und Diagramme lesen")
+    prog.update("assets", 6, 8, ("Bilder prüfen und Diagramme lesen", "Looking at pictures and reading charts"))
     stats = assets_svc.assess(ctx, rid, base, rnd.sections)
     assets_svc.chart_evidence(ctx, rid, rnd.sections)
-    prog.update("assets", 7, 8, "Bilder und Tabellen auswählen")
+    prog.update("assets", 7, 8, ("Bilder und Tabellen auswählen", "Choosing pictures and tables"))
     assets_svc.curate(ctx, rid, base, rnd.sections)
-    prog.update("collected", 8, 8, f"{rnd.added} Belege gefunden")
+    prog.update("collected", 8, 8, (f"{rnd.added} Belege gefunden", f"{rnd.added} findings collected"))

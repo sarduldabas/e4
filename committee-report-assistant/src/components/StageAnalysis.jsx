@@ -1,8 +1,9 @@
 import { t } from '../i18n.js';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, AlertTriangle, Loader2, CircleDashed, Bell } from 'lucide-react';
+import { Check, AlertTriangle, Loader2, CircleDashed, Bell, Clock } from 'lucide-react';
 import { RUN_STEPS } from '../data.js';
 import { ActionBar, useInterval } from './ui.jsx';
+import { fmtDur, useNow, useRunTitle } from './RunMeta.jsx';
 
 const toEditable = (txt, qc) => t(txt).replace(/%QC%/g, qc).replace(/\{(\d+)\}/g, '[$1]');
 const fromEditable = (txt) => txt.replace(/\[(\d+)\]/g, '{$1}');
@@ -20,6 +21,9 @@ function RunView({ ws, setAnalysis, toast }) {
   }, [step]); // eslint-disable-line
   const pct = Math.min(100, Math.round((step / total) * 100));
   const finished = RUN_STEPS.slice(0, step);
+  const started = useRef(Date.now());
+  const elapsed = (useNow(1000, step < total) - started.current) / 1000;
+  useRunTitle(`${pct} % · ${t(RUN_STEPS[Math.min(step, total - 1)].title)}`, step >= total);
 
   return (
     <div className="stage stage-run">
@@ -30,6 +34,11 @@ function RunView({ ws, setAnalysis, toast }) {
       </header>
 
       <div className="run-bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${pct}%` }} /></div>
+      <div className="run-strip">
+        <span className="rs-clock"><Clock size={15} /> {t('Running for {t}', { t: fmtDur(elapsed) })}</span>
+        <span>{t('Step {n} of {m}', { n: Math.min(step + 1, total), m: total })} · <strong>{t(RUN_STEPS[Math.min(step, total - 1)].title)}</strong></span>
+        <span className="rs-live"><i />{t('Agents active')}</span>
+      </div>
 
       <div className="run-grid">
         <ol className="run-steps">

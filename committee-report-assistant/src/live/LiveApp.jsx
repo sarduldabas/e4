@@ -178,7 +178,7 @@ function Workspace({ rid, tab, setTab, home, layouts, lang, setLang, mode, setMo
       {!c ? <div className="stage"><p className="muted"><Spin /> {err ? errText(err) : t('Loading…')}</p></div> : (
         <div className="stage-anim" key={tab}>
           {tab === 'brief' && <LiveBrief rid={rid} c={c} reload={reload} lang={lang} st={st} toast={toast} go={go} autoVoice={!!opts.autoVoice} />}
-          {tab === 'draft' && <LiveDraft rid={rid} c={c} reload={reload} layouts={layouts} lang={lang} toast={toast} go={go} />}
+          {tab === 'draft' && <LiveDraft rid={rid} c={c} reload={reload} layouts={layouts} lang={lang} toast={toast} go={go} offline={!!err && err.status !== 404} />}
           {tab === 'audit' && <LiveAudit rid={rid} c={c} toast={toast} />}
         </div>
       )}

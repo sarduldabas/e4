@@ -1,10 +1,11 @@
 // What the draft is made from: the progress screen while the research runs, and the material behind the slides (sources, pictures and charts, research plan).
-import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, BarChart3, Check, CircleDashed, ExternalLink, FileText, Globe, ImageIcon, Loader2, Search, UserRound, X } from 'lucide-react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { AlertTriangle, BarChart3, Check, CircleDashed, Clock, RefreshCw, ExternalLink, FileText, Globe, ImageIcon, Loader2, Search, UserRound, X } from 'lucide-react';
 import { t } from '../i18n.js';
 import { api } from './client.js';
 import { Empty, nf, Spin, useAction } from './kit.jsx';
 import { ActionBar } from '../components/ui.jsx';
+import { clock, fmtDur, useNow, useRunTitle, utc } from '../components/RunMeta.jsx';
 
 // one list for the whole run: research, analysis and the first draft of the slides (same screen as the demo's, with the real progress)
 const STEPS = [['reading', 'Reading your material', 'Reader'], ['planning', 'Planning the research', 'Research planner'], ['searching', 'Searching the web and sources', 'Web researcher'],
@@ -13,12 +14,36 @@ const STEPS = [['reading', 'Reading your material', 'Reader'], ['planning', 'Pla
   ['building file', 'Building the PowerPoint file', 'Builder']];
 const ALIAS = { extracting: 'reading', screening: 'searching', collected: 'assets', analysed: 'red-team', done: 'building file' };
 
-export function Running({ rid, c, onRetry, busy, onBack }) {
-  const j = c.job; const p = j?.progress || {};
-  const idx = Math.max(0, STEPS.findIndex(([k]) => k === (ALIAS[p.step] || p.step)));
-  const failed = j?.status === 'failed';
-  const pct = p.total ? Math.min(100, Math.round((p.done / p.total) * 100)) : Math.round((idx / STEPS.length) * 100);
-  const log = (p.log || []).slice(-8);
+const SUB = { sources: '{d} of {n} sources', passages: '{d} of {n} text passages' };
+const keyOf = (k) => ALIAS[k] || k;
+
+export function Running({ rid, c, onRetry, busy, onBack, offline }) {
+  const j = c.job; const p = j?.progress || {}; const act = j?.activity || {};
+  const failed = j?.status === 'failed'; const finished = j?.status === 'done';
+  const idxNow = Math.max(0, STEPS.findIndex(([k]) => k === keyOf(p.step)));
+  const top = useRef(0); if (!failed) top.current = Math.max(top.current, idxNow); // the list and the bar never go backwards when a step is visited again
+  const idx = failed ? idxNow : top.current;
+  // how far inside the current step: a count of its own (sources, text passages), or the section counter of the analysis and the slide writing
+  const frac = p.sub?.total ? p.sub.done / p.sub.total : ['analysing', 'writing slides'].includes(keyOf(p.step)) && p.total ? Math.min(1, p.done / p.total) : 0;
+  const pct = finished ? 100 : Math.min(99, Math.round(((idx + frac) / STEPS.length) * 100));
+  const skew = useRef(0); if (j?.now) skew.current = Date.now() - utc(j.now);
+  const now = useNow(1000, !failed && !finished) - skew.current;
+  const t0 = utc(j?.started_at || j?.created_at) || now; const end = utc(j?.finished_at) || now;
+  const elapsed = (end - t0) / 1000;
+  const last = Math.max(utc(act.last_call_at) || 0, utc(p.updated_at) || 0, t0);
+  const quiet = (now - last) / 1000; // seconds since an agent finished a call or the run wrote progress
+  const log = (p.log || []).slice(-8); const logAt = (p.log_at || []).slice(-8);
+  // time spent per step: each entry of p.steps lasts until the next one
+  const spent = {}; const marks = p.steps || [];
+  marks.forEach(([k, at], i) => { const to = marks[i + 1] ? utc(marks[i + 1][1]) : end; spent[keyOf(k)] = (spent[keyOf(k)] || 0) + Math.max(0, (to - utc(at)) / 1000); });
+  const stepTitle = t(STEPS[idx][1]);
+  useRunTitle(failed ? t('Stopped') : `${pct} % · ${stepTitle}`, finished);
+  const calls = act.calls || 0;
+  let hint = null;
+  if (offline) hint = ['warn', t('Cannot reach the server. Trying again; the work continues there.')];
+  else if (j?.status === 'queued') hint = ['', t('Waiting to start …')];
+  else if (!failed && quiet > 240) hint = ['warn', t('Nothing new for {t}. The server keeps working, but it may be waiting for the model. You can leave this page; if nothing changes for several more minutes, try again.', { t: fmtDur(quiet) })];
+  else if (!failed && quiet > 90) hint = ['', t('Still working. A step with many or large documents can take a few minutes.')];
   return (
     <div className="stage stage-run">
       <header className="stage-head center">
@@ -27,31 +52,43 @@ export function Running({ rid, c, onRetry, busy, onBack }) {
         <p className="lede">{failed ? j.error : t('The agents work through your material. You can leave this page: the work continues on the server and the draft opens here when it is ready.')}</p>
       </header>
 
-      <div className="run-bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${failed ? pct : pct}%` }} /></div>
+      <div className="run-bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${pct}%` }} /></div>
+      <div className="run-strip" aria-live="off">
+        <span className="rs-clock"><Clock size={15} /> {failed ? t('Stopped after {t}', { t: fmtDur(elapsed) }) : t('Running for {t}', { t: fmtDur(elapsed) })}</span>
+        <span>{t('Step {n} of {m}', { n: idx + 1, m: STEPS.length })} · <strong>{stepTitle}</strong>{p.sub?.total ? <> · {t(SUB[p.sub.kind] || '{d} of {n}', { d: p.sub.done, n: p.sub.total })}</> : null}</span>
+        {!failed && <span className={`rs-live${quiet > 90 ? ' slow' : ''}`}><i />{calls ? (quiet > 90 ? t('Last agent call {t} ago', { t: fmtDur(quiet) }) : t('Agents active · last call {t} ago', { t: fmtDur(quiet) })) : t('Agents starting')}</span>}
+      </div>
+      {hint && <p className={`run-hint ${hint[0]}`} role="status">{hint[0] === 'warn' ? <AlertTriangle size={15} /> : <Loader2 size={15} className="spin" />} {hint[1]}</p>}
 
       <div className="run-grid">
         <ol className="run-steps">
           {STEPS.map(([k, title, agent], i) => {
             const st = failed && i === idx ? 'todo' : i < idx ? 'done' : i === idx ? 'active' : 'todo';
+            const secs = spent[k];
             return (
               <li key={k} className={st}>
                 <span className="rs-ico">{st === 'done' ? <Check size={14} strokeWidth={2.6} /> : st === 'active' ? <Loader2 size={14} className="spin" /> : failed && i === idx ? <AlertTriangle size={14} /> : <CircleDashed size={14} />}</span>
                 <span className="rs-main"><strong>{t(title)}</strong><span className="mono">{t(agent)}</span></span>
+                {secs > 0 && st !== 'todo' && <span className="rs-time mono">{secs < 1 ? '' : fmtDur(secs)}</span>}
               </li>
             );
           })}
         </ol>
         <div className="run-feed card pad">
           <h2>{t('Findings so far')}</h2>
-          <p className="muted small">{t('{a} files · {b} sources read · {c} findings', { a: c.counts.files, b: c.counts.sources, c: c.counts.claims })}</p>
+          <div className="run-stats">
+            <span><b>{nf(c.counts.sources)}</b>{t('sources read')}</span>
+            <span><b>{nf(Math.max(c.counts.claims, c.counts.evidence))}</b>{t('findings')}</span>
+            {c.counts.slides > 0 ? <span><b>{nf(c.counts.slides)}</b>{t('slides')}</span> : <span><b>{nf(calls)}</b>{t('agent calls')}</span>}
+          </div>
           {log.length === 0 && <p className="muted">{t('Starting…')}</p>}
-          <ul>{log.map((l, i) => <li key={i}><Check size={16} /><span>{l}</span></li>)}</ul>
+          <ul>{log.map((l, i) => <li key={i} className={i === log.length - 1 && !failed && !finished ? 'new' : ''}><Check size={16} /><span>{l}</span><span className="rs-at mono">{logAt[i] ? clock((utc(logAt[i]) - t0) / 1000) : ''}</span></li>)}</ul>
         </div>
       </div>
 
       <ActionBar>
         <div className="ab-text"><strong>{failed ? t('The analysis stopped') : t('Analysing {n} files and the web', { n: c.counts.files })}</strong>
-          <span>{failed ? t('Nothing was lost. You can try again.') : t('This usually takes a few minutes.')}</span></div>
+          <span>{failed ? t('Nothing was lost. You can try again.') : t('This usually takes a few minutes. You can close this page; the draft will be here when you come back.')}</span></div>
         {failed && <button className="btn primary" disabled={!!busy} onClick={onRetry}>{busy ? <Spin /> : <RefreshCw size={15} />} {t('Try again')}</button>}
       </ActionBar>
     </div>

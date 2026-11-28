@@ -122,7 +122,7 @@ class AgentRunner:
             return done(RunResult(agent.clean(inp, agent.rules(inp)), "rules", note="model temporarily skipped after an earlier failure"))
         try:
             out, usage = self._ask(agent, inp)
-            return done(RunResult(out, "llm", model=self.llm.model, usage=usage))
+            return done(RunResult(out, "llm", model=self._model_of(agent, inp), usage=usage))
         except (LlmError, ValidationError) as e:
             if isinstance(e, LlmError):
                 with self._lock:
@@ -131,6 +131,17 @@ class AgentRunner:
             if self.fallback == "error":
                 raise AgentFailed(f"{agent.id}: {str(e)[:300]}") from e
             return done(RunResult(agent.clean(inp, agent.rules(inp)), "rules", note=f"model not used: {str(e)[:200]}"))
+
+    def _model_of(self, agent: BaseAgent, inp: BaseModel) -> str:
+        """The deployment that answered: the one of the agent's tier, or the vision one when the agent sends pictures."""
+        pick = getattr(self.llm, "model_for", None)
+        if pick is None:
+            return self.llm.model
+        try:
+            with_images = bool(agent.images(inp))
+        except Exception:  # noqa: BLE001  the name is for the audit trail only
+            with_images = False
+        return pick(agent.tier, with_images)
 
     def _ask(self, agent: BaseAgent, inp: BaseModel) -> tuple[BaseModel, dict]:
         custom = agent.run_model(inp, self.llm)

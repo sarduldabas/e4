@@ -35,6 +35,25 @@ class Scripted:
         return a
 
 
+def test_each_call_is_recorded_under_the_deployment_of_its_tier():
+    """With a model per tier the audit trail must name the model that really answered, not the default deployment."""
+    from app.config import LlmSettings
+
+    class Tiered(Scripted):
+        def __init__(self, *a):
+            super().__init__(*a)
+            self._s = LlmSettings(endpoint="x", deployment="base", tier_deployments={"strong": "big-model", "small": "small-model", "vision": "eye-model"})
+
+        def model_for(self, tier, with_images=False):
+            return self._s.deployment_for("vision" if with_images else tier)
+
+    chunk = {"locator": "p1", "text": "Option A kostet 12 Mio €."}
+    model = {"items": [{"section_key": "optionen", "kind": "fact", "statement": "Option A kostet 12 Mio €.", "quote": "Option A kostet 12 Mio €.", "locator": "p1", "confidence": 0.9}]}
+    res = AgentRunner(Tiered(model)).run(EvidenceExtractor(), EvidenceExtractorInput(sections=SECS, document_id="d", chunks=[chunk]))
+    assert res.mode == "llm" and res.model == "base"  # the extractor runs on the standard tier, which has no deployment of its own
+    assert Tiered().model_for("strong") == "big-model" and Tiered().model_for("standard", True) == "eye-model" and Tiered().model_for("small") == "small-model"
+
+
 def test_registry_has_the_pipeline_agents_with_unique_ids():
     reg = build_registry()
     assert len(reg) == 21 and set(reg) == {"analysis-planner",

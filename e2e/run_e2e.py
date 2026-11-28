@@ -184,6 +184,13 @@ def main(keep: bool = False, url: str | None = None) -> int:
             out.mkdir(exist_ok=True)
             (out / "deck.pptx").write_bytes(pptx.content)
 
+        step("progress details and per-model totals")
+        jb = c.get(f"/api/v1/reports/{rid}/case").json()["job"]
+        check(bool(jb["progress"].get("steps")) and jb["activity"]["calls"] > 0 and bool(jb["now"]), f"the run recorded step times and {jb['activity']['calls']} agent calls")
+        sm = c.get(f"/api/v1/reports/{rid}/agent-runs/summary").json()
+        check(bool(sm["models"]) and sum(m["calls"] for m in sm["models"]) == sm["total"]["calls"], f"calls add up per model ({[m['model'] or 'rules' for m in sm['models']]})")
+        check(sum(m["prompt_tokens"] for m in sm["models"]) == sm["total"]["prompt_tokens"] and bool(sm["steps"]), "tokens add up per model, and the steps are listed")
+
         step("audit trail")
         runs = c.get(f"/api/v1/reports/{rid}/agent-runs").json()
         ids = {r["agent"] for r in runs}

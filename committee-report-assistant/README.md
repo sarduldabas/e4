@@ -28,6 +28,9 @@ Live mode, draft stage (`src/live/`)
 - `LiveMaterial.jsx`: the Material drawer. "Pictures and charts" lists everything found (tabs Used / Not used / Not usable); choose a section and "Use": the system picks slide, layout and crop and shows where the picture went ("Show slide"); "Remove" takes it off again.
 - `LiveAddMaterial.jsx`: "Add material" (drawer tab and button next to Material): drop files, a link or a note, "Read the new material", see which sections it affects, tick the sections to update, "Update n sections"; "Undo" takes the whole step back.
 
+- Progress screens (Demo and Live): elapsed time, step n of 10, a count inside the step (for example 3 of 8 sources), time per step, a sign of life (last agent call), calm hints when a step is slow, the progress in the browser tab title. `src/components/RunMeta.jsx` holds the helpers.
+- `LiveAudit.jsx` (Agent log): totals, fallbacks, **By model** (tokens in/out per deployment), By step, By agent, every call (filter by agent, model or problems), download as CSV.
+
 Branding
 - `VW_BRANDING.md` explains how to switch to the VW Group colours and fonts without touching anything else.
   Give Copilot the Group UI URL in the chat (see `VW_BRANDING.md`, section 6) or fill in section 1 yourself; the prompt is in section 6.

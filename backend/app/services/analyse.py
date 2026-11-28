@@ -32,18 +32,18 @@ def run_analyse(ctx: Context, rid: str, prog: Progress, only: list[str] | None =
     merged = {k: " ".join(x for x in ((instructions or {}).get(k), standing.get(k)) if x) for k in {*standing, *(instructions or {})}}
     index = Index(load_passages(ctx, rid))  # the original text of every source, searchable; each section reads what matters to it
     done = [0]
-    prog.update("analysing", 0, len(secs) + 1, f"{len(secs)} Abschnitte analysieren")
+    prog.update("analysing", 0, len(secs) + 1, (f"{len(secs)} Abschnitte analysieren", f"Analysing {len(secs)} sections"))
 
     def work(sec: dict):
         try:
             analyse_section(ctx, rid, ver, base, sec, merged.get(sec["key"]) or None, index)
         finally:
             done[0] += 1
-            prog.update("analysing", done[0], len(secs) + 1, f"Abschnitt „{sec['title']}“ fertig")
+            prog.update("analysing", done[0], len(secs) + 1, (f"Abschnitt „{sec['title']}“ fertig", f"Section “{sec['title']}” analysed"))
 
     with ThreadPoolExecutor(max_workers=max(1, ctx.settings.parallel_sections)) as pool:
         list(pool.map(work, secs))
-    prog.update("red-team", len(secs), len(secs) + 1, "Gesamtentwurf prüfen")
+    prog.update("red-team", len(secs), len(secs) + 1, ("Gesamtentwurf prüfen", "Cross-checking the whole draft"))
     run_red_team(ctx, rid, ver, base)
     with ctx.db.session() as s:
         r = get_report(s, rid)

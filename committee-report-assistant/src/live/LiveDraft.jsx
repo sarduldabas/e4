@@ -307,7 +307,7 @@ function Present({ deck, layouts, theme, lang, rid, start, onClose }) {
 }
 
 // ------------------------------------------------------------------------------------------ the screen
-export default function LiveDraft({ rid, c, reload, layouts, lang, toast, go }) {
+export default function LiveDraft({ rid, c, reload, layouts, lang, toast, go, offline }) {
   const [busy, run] = useAction(toast);
   const working = ['COLLECTING', 'ANALYSING', 'FINDINGS_REVIEW', 'GENERATING'].includes(c.state) || (c.job?.status === 'failed' && ['research', 'generate'].includes(c.job.kind) && !c.deck);
   if (['SETUP', 'OUTLINE_REVIEW'].includes(c.state) && !(c.job?.status === 'failed' && c.job.kind === 'research')) {
@@ -316,7 +316,7 @@ export default function LiveDraft({ rid, c, reload, layouts, lang, toast, go }) 
   }
   if (!c.deck && working) {
     const retry = () => run('retry', async () => { await (c.state === 'FINDINGS_REVIEW' ? api.buildDeck(rid) : api.rerun(rid, null)); await reload(); });
-    return <Running rid={rid} c={c} busy={busy} onRetry={retry} />;
+    return <Running rid={rid} c={c} busy={busy} onRetry={retry} offline={offline} />;
   }
   if (!c.deck && c.state !== 'DECK_REVIEW') return <div className="lv-stage"><p className="muted"><Spin /> {t('Loading…')}</p></div>;
   return <Editor rid={rid} c={c} reload={reload} layouts={layouts} lang={lang} toast={toast} />;

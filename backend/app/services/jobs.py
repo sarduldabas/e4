@@ -8,7 +8,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Callable
 
 from ..db import Database
-from ..models import Job, now
+from ..models import Job, Report, now
 
 log = logging.getLogger("jobs")
 
@@ -18,15 +18,33 @@ class Busy(Exception):
 
 
 class Progress:
+    """Progress of one job. Besides the step and the counter it keeps when every step started and when each message was written, so the page can show
+    how long each step took and how long a run has been going. A message may be a pair (German, English); the report's language picks one."""
+
     def __init__(self, db: Database, job_id: str):
         self._db, self.job_id, self._lock = db, job_id, threading.Lock()
         self._log: list[str] = []
+        self._log_at: list[str] = []
+        self._steps: list[list[str]] = []
+        self._lang: str | None = None
 
-    def update(self, step: str, done: int | None = None, total: int | None = None, message: str | None = None) -> None:
+    def _language(self, s) -> str:
+        if self._lang is None:
+            j = s.get(Job, self.job_id)
+            r = s.get(Report, j.report_id) if j else None
+            self._lang = (r.lang if r and r.lang else "de")
+        return self._lang
+
+    def update(self, step: str, done: int | None = None, total: int | None = None, message: "str | tuple[str, str] | None" = None) -> None:
         with self._lock:
-            if message:
-                self._log = (self._log + [message])[-30:]
             with self._db.session() as s:
+                stamp = now().isoformat()
+                if message:
+                    text = message if isinstance(message, str) else (message[0] if self._language(s) == "de" else message[1])
+                    self._log = (self._log + [text])[-30:]
+                    self._log_at = (self._log_at + [stamp])[-30:]
+                if not self._steps or self._steps[-1][0] != step:
+                    self._steps.append([step, stamp])
                 j = s.get(Job, self.job_id)
                 if j:
                     p = dict(j.progress or {})
@@ -36,8 +54,18 @@ class Progress:
                     if total is not None:
                         p["total"] = total
                     p["log"] = list(self._log)
+                    p["log_at"] = list(self._log_at)
+                    p["steps"] = [list(x) for x in self._steps]
+                    p["updated_at"] = stamp
+                    p.pop("sub", None)  # a new step starts without a count of its own
                     j.progress = p
 
+    def sub(self, kind: str, done: int, total: int) -> None:
+        """A count inside the current step ("sources", 3 of 8), for the page; the step's own counter is not touched."""
+        with self._lock, self._db.session() as s:
+            j = s.get(Job, self.job_id)
+            if j:
+                j.progress = {**(j.progress or {}), "sub": {"kind": kind, "done": done, "total": total}, "updated_at": now().isoformat()}
 
     def set_result(self, result: dict) -> None:
         """What the job achieved, for the page (e.g. the summary of an Ask AI change); kept with the progress."""

@@ -60,6 +60,11 @@ class AzureOpenAIClient:
         self._lock = threading.Lock()
         self._tls = threading.local()
 
+    def model_for(self, tier: str | None, with_images: bool = False) -> str:
+        """The deployment a call of this tier goes to (a call with pictures goes to the vision deployment). Used for the audit trail, so that the
+        tokens of each model are counted under its own name when the tiers run on different deployments."""
+        return self._s.deployment_for("vision" if with_images else tier)
+
     @property
     def last_usage(self) -> dict:
         """Token usage of the last call made by the calling thread."""

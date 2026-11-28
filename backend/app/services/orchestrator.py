@@ -7,7 +7,7 @@ from datetime import datetime
 
 from ..core.parsers import SUPPORTED, kind_of
 from ..core.storage import safe_name, sha256
-from ..models import AgentRun, Asset, Calculation, Claim, Deck, Event, Evidence, FileRow, Flag, Job, Report, SectionDraft, Slide, Source
+from ..models import now, AgentRun, Asset, Calculation, Claim, Deck, Event, Evidence, FileRow, Flag, Job, Report, SectionDraft, Slide, Source
 from . import slides as slides_service
 from . import analyse, collect, feedback, generate, outline as outline_svc
 from .ctx import (Blocked, Context, NotFound, StateError, calc_payload, claim_payload, current_claims, draft_of, get_report, log_event, open_blockers, outline,
@@ -38,19 +38,30 @@ class Orchestrator:
             return {"id": r.id, "title": r.title, "topic": r.topic, "description": r.description, "decision_requested": r.decision_requested, "lang": r.lang, "links": r.links or [],
                     "use_web": r.use_web is not False, "web_enabled": self.ctx.settings.allow_web, "committee": r.committee, "date": r.date, "version": r.version, "version_no": ver, "state": r.state, "stage": r.stage, "counts": counts,
                     "open_blockers": len(blockers), "deck": {"version": deck.version_no, "slides": deck.slide_count, "changes": deck.changes} if deck else None,
-                    "job": self._job_view(job) if job else None}
+                    "job": self._job_view(s, job) if job else None}
 
-    @staticmethod
-    def _job_view(j: Job) -> dict:
-        return {"id": j.id, "kind": j.kind, "status": j.status, "progress": j.progress, "error": j.error,
-                "started_at": j.started_at.isoformat() if j.started_at else None, "finished_at": j.finished_at.isoformat() if j.finished_at else None}
+    def _job_view(self, s, j: Job) -> dict:
+        """The job as the page sees it. `activity` is the proof of life: how many agent calls this job has made, how many tokens they used, and when the last one
+        finished. `now` is the server clock, so the page can count the elapsed time without depending on the clock of the computer."""
+        # most calls carry only the report id, so a job's calls are those made while it ran
+        q = s.query(AgentRun.created_at, AgentRun.usage, AgentRun.model, AgentRun.mode, AgentRun.status).filter(AgentRun.report_id == j.report_id)
+        rows = q.filter(AgentRun.created_at >= (j.started_at or j.created_at), AgentRun.created_at <= (j.finished_at or now())).all()
+        activity = {"calls": len(rows), "errors": sum(1 for r in rows if r.status != "ok"), "last_call_at": max((r.created_at for r in rows), default=None),
+                    "prompt_tokens": sum(int((r.usage or {}).get("prompt_tokens", 0) or 0) for r in rows),
+                    "completion_tokens": sum(int((r.usage or {}).get("completion_tokens", 0) or 0) for r in rows),
+                    "models": sorted({r.model for r in rows if r.model})}
+        if activity["last_call_at"]:
+            activity["last_call_at"] = activity["last_call_at"].isoformat()
+        return {"id": j.id, "kind": j.kind, "status": j.status, "progress": j.progress, "error": j.error, "created_at": j.created_at.isoformat(),
+                "started_at": j.started_at.isoformat() if j.started_at else None, "finished_at": j.finished_at.isoformat() if j.finished_at else None,
+                "now": now().isoformat(), "activity": activity}
 
     def job(self, rid: str, job_id: str) -> dict:
         with self.ctx.db.session() as s:
             j = s.get(Job, job_id)
             if not j or j.report_id != rid:
                 raise NotFound(job_id)
-            return self._job_view(j)
+            return self._job_view(s, j)
 
     def set_case(self, rid: str, data: dict) -> dict:
         with self.ctx.db.session() as s:
@@ -450,29 +461,65 @@ class Orchestrator:
                      "at": a.created_at.isoformat(), **({"input": a.input, "output": a.output} if with_io else {})} for a in rows]
 
     def agent_summary(self, rid: str) -> dict:
-        """The audit view: calls, tokens and time per agent, and which calls ran on the model and which on the rules version."""
+        """The audit view: calls, tokens and time per agent, per model and per step, and which calls ran on a model and which on the rules version.
+        A call that fell back to the rules after a model failure is counted separately from a call that was meant to run on rules."""
         with self.ctx.db.session() as s:
             get_report(s, rid)
-            rows = s.query(AgentRun).filter_by(report_id=rid).order_by(AgentRun.created_at, AgentRun.id).all()
-            per: dict[str, dict] = {}
-            for a in rows:
-                p = per.setdefault(a.agent_id, {"agent": a.agent_id, "calls": 0, "llm": 0, "rules": 0, "errors": 0, "prompt_tokens": 0, "completion_tokens": 0, "duration_ms": 0, "models": set()})
-                p["calls"] += 1
-                if a.status != "ok":
-                    p["errors"] += 1
-                elif a.mode == "llm":
-                    p["llm"] += 1
-                else:
-                    p["rules"] += 1
-                p["prompt_tokens"] += int((a.usage or {}).get("prompt_tokens", 0) or 0)
-                p["completion_tokens"] += int((a.usage or {}).get("completion_tokens", 0) or 0)
-                p["duration_ms"] += a.duration_ms or 0
-                if a.model:
-                    p["models"].add(a.model)
-            agents = sorted(({**p, "models": sorted(p["models"])} for p in per.values()), key=lambda p: -p["duration_ms"])
-            tot = {"calls": len(rows), "llm": sum(p["llm"] for p in agents), "rules": sum(p["rules"] for p in agents), "errors": sum(p["errors"] for p in agents),
-                   "prompt_tokens": sum(p["prompt_tokens"] for p in agents), "completion_tokens": sum(p["completion_tokens"] for p in agents), "duration_ms": sum(p["duration_ms"] for p in agents)}
-            return {"total": tot, "agents": agents}
+            rows = s.query(AgentRun).with_entities(AgentRun.id, AgentRun.agent_id, AgentRun.job_id, AgentRun.mode, AgentRun.model, AgentRun.status, AgentRun.note, AgentRun.duration_ms,
+                                                   AgentRun.usage, AgentRun.created_at).filter_by(report_id=rid).order_by(AgentRun.created_at, AgentRun.id).all()
+            jobs = [(j.id, j.kind, j.started_at or j.created_at, j.finished_at or now()) for j in s.query(Job).filter_by(report_id=rid).order_by(Job.created_at).all()]
+            kinds = {j[0]: j[1] for j in jobs}
+
+        def job_of(a):  # the job that was running when the call finished (calls from the editor outside a job belong to none)
+            return a.job_id if a.job_id in kinds else next((j[0] for j in jobs if j[2] <= a.created_at <= j[3]), None)
+
+        def pt(a): return int((a.usage or {}).get("prompt_tokens", 0) or 0)
+        def ct(a): return int((a.usage or {}).get("completion_tokens", 0) or 0)
+        def fell_back(a): return a.mode != "llm" and a.status == "ok" and bool(a.note) and a.note.startswith(("model not used", "model temporarily skipped"))
+
+        def bucket(d, key, a, extra=None):
+            p = d.setdefault(key, {"calls": 0, "errors": 0, "fallbacks": 0, "prompt_tokens": 0, "completion_tokens": 0, "duration_ms": 0, "agents": set(), **(extra or {})})
+            p["calls"] += 1
+            p["errors"] += a.status != "ok"
+            p["fallbacks"] += fell_back(a)
+            p["prompt_tokens"] += pt(a)
+            p["completion_tokens"] += ct(a)
+            p["duration_ms"] += a.duration_ms or 0
+            p["agents"].add(a.agent_id)
+            return p
+
+        per, models, steps = {}, {}, {}
+        for a in rows:
+            p = bucket(per, a.agent_id, a, {"agent": a.agent_id, "llm": 0, "rules": 0, "models": set(), "model_calls": {}})
+            if a.status == "ok":
+                p["llm" if a.mode == "llm" else "rules"] += 1
+            if a.model:
+                p["models"].add(a.model)
+                p["model_calls"][a.model] = p["model_calls"].get(a.model, 0) + 1
+            # one row per model: calls that ran on the rules version have no model and are listed under "rules"
+            m = bucket(models, a.model if (a.mode == "llm" and a.model) else "", a, {"model": a.model if (a.mode == "llm" and a.model) else None})
+            m["max_ms"] = max(m.get("max_ms", 0), a.duration_ms or 0)
+            jid = job_of(a)
+            bucket(steps, jid or "", a, {"job_id": jid, "kind": kinds.get(jid, "other"), "first": a.created_at, "last": a.created_at, "models": set()})
+            st = steps[jid or ""]
+            st["last"] = max(st["last"], a.created_at)
+            if a.model:
+                st["models"].add(a.model)
+
+        def out(d, sort):
+            return sorted(({**p, "agents": sorted(p["agents"]), **({"models": sorted(p["models"])} if "models" in p else {}),
+                            **({"first": p["first"].isoformat(), "last": p["last"].isoformat()} if "first" in p else {})} for p in d.values()), key=sort)
+
+        agents = out(per, lambda p: -p["duration_ms"])
+        by_model = out(models, lambda p: (p["model"] is None, -(p["prompt_tokens"] + p["completion_tokens"])))
+        for m in by_model:
+            m["avg_ms"] = round(m["duration_ms"] / m["calls"]) if m["calls"] else 0
+            m["share"] = round((m["prompt_tokens"] + m["completion_tokens"]) / max(1, sum(x["prompt_tokens"] + x["completion_tokens"] for x in by_model)), 3)
+        by_step = out(steps, lambda p: p["first"])
+        tot = {"calls": len(rows), "llm": sum(p["llm"] for p in agents), "rules": sum(p["rules"] for p in agents), "errors": sum(p["errors"] for p in agents),
+               "fallbacks": sum(p["fallbacks"] for p in agents), "prompt_tokens": sum(p["prompt_tokens"] for p in agents),
+               "completion_tokens": sum(p["completion_tokens"] for p in agents), "duration_ms": sum(p["duration_ms"] for p in agents)}
+        return {"total": tot, "agents": agents, "models": by_model, "steps": by_step}
 
     def purge(self, rid: str) -> None:
         """Called when a report is deleted: its files and its audit trail go with it."""
