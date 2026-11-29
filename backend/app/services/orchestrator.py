@@ -11,13 +11,38 @@ from ..models import now, AgentRun, Asset, Calculation, Claim, Deck, Event, Evid
 from . import slides as slides_service
 from . import analyse, collect, feedback, generate, outline as outline_svc
 from .ctx import (Blocked, Context, NotFound, StateError, calc_payload, claim_payload, current_claims, draft_of, get_report, log_event, open_blockers, outline,
-                  require_state, set_state)
+                  require_state, set_state, STAGE_OF)
 from .jobs import Busy, Progress
 
 
 class Orchestrator:
     def __init__(self, ctx: Context):
         self.ctx = ctx
+        ctx.jobs.on_cancel = self._after_cancel
+
+    # ------------------------------------------------------------------ stopping a run
+    def cancel(self, rid: str) -> dict:
+        """The author stops the running step. Nothing already made is thrown away: a draft that exists stays as it was, a first run that was
+        stopped puts the report back to the outline, where the author can change something and start again."""
+        with self.ctx.db.session() as s:
+            get_report(s, rid)
+        j = self.ctx.jobs.cancel(rid)
+        if not j:
+            raise Blocked("nothing is running for this report")
+        with self.ctx.db.session() as s:
+            log_event(s, rid, "run_cancelled", job=j.kind)
+        return self.case(rid)
+
+    def _after_cancel(self, rid: str, kind: str) -> None:
+        with self.ctx.db.session() as s:
+            r = get_report(s, rid)
+            if s.query(Slide).filter_by(report_id=rid, version_no=r.version_no).count():
+                if r.state != "DECK_REVIEW":
+                    log_event(s, rid, "state", **{"from": r.state, "to": "DECK_REVIEW", "why": "run cancelled"})
+                    r.state, r.stage = "DECK_REVIEW", 2
+            elif r.state in ("COLLECTING", "ANALYSING", "FINDINGS_REVIEW", "GENERATING"):
+                log_event(s, rid, "state", **{"from": r.state, "to": "OUTLINE_REVIEW", "why": "run cancelled"})
+                r.state, r.stage = "OUTLINE_REVIEW", STAGE_OF["OUTLINE_REVIEW"]
 
     # ------------------------------------------------------------------ the case itself
     def case(self, rid: str) -> dict:

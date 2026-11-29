@@ -53,6 +53,7 @@ class WebSearch(BaseAgent[WebSearchInput, WebSearchOutput]):
     name = "Web search"
     stage = 2
     tier = "standard"
+    uses_web_search = True  # runs on the OpenAI API (Responses), whatever the tier is set to
     description = "Searches the public web (Foundry web search tool) for external facts: market, suppliers, regulation, prices."
     input_model = WebSearchInput
     output_model = WebSearchOutput

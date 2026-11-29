@@ -327,11 +327,6 @@ h3 { font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
 .rh-title { font-size: 21px; font-weight: 500; color: var(--ink); line-height: 1.2; }
 .rh-sub { font-size: 14px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .rh-time { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink-3); font-variant-numeric: tabular-nums; margin-top: 4px; }
-.mchips { display: flex; flex-wrap: wrap; align-content: flex-start; flex: 0 0 auto; height: auto; gap: 4px 6px; margin-top: 5px; }
-.mchips.hero { margin: 4px 0 0; }
-.mchip { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px 2px 7px; border-radius: 999px; background: var(--accent-soft); border: 1px solid var(--accent-line-2); color: var(--accent-ink); font-size: 11.5px; font-weight: 500; line-height: 1.5; white-space: nowrap; }
-.mchip em { font-style: normal; font-weight: 400; color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.mchip.rules { background: var(--surface); border-color: var(--line); color: var(--ink-3); }
 .rs-pct { margin-left: auto; padding: 2px 8px; border-radius: 999px; background: var(--accent-soft); color: var(--accent-ink); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .rs-pct + .rs-time { margin-left: 8px; }
 .run-grid, .build-grid { display: grid; grid-template-columns: minmax(0, 420px) minmax(0, 480px); gap: 32px; justify-content: center; align-items: start; }
@@ -735,3 +730,11 @@ textarea.notes { height: auto; padding: 10px 14px; line-height: 1.5; resize: ver
 .lv-routing td, .lv-routing th { padding: 8px 10px; }
 .lv-routing .ok { color: var(--good); font-weight: 600; }
 .lv-routing .bad { color: var(--crit, #B3261E); }
+
+.btn.cancel { background: var(--surface); border: 1px solid var(--line); color: var(--ink-2); }
+.btn.cancel:hover:not(:disabled) { border-color: var(--crit); color: var(--crit); background: var(--crit-soft); }
+.btn.danger { background: var(--crit); border: 1px solid var(--crit); color: #fff; box-shadow: 0 6px 18px rgba(var(--crit-rgb), .25); }
+.btn.danger:hover:not(:disabled) { background: var(--crit-ink); border-color: var(--crit-ink); color: #fff; }
+
+.run-cancel { display: flex; align-items: center; justify-content: center; gap: 10px; flex-wrap: wrap; margin: 14px auto 0; font-size: 13.5px; color: var(--ink-2); min-height: 32px; }
+.run-cancel strong { font-weight: 600; color: var(--ink); }

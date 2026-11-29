@@ -102,3 +102,51 @@ def test_the_status_shows_which_deployment_each_tier_uses():
         assert c.get("/api/v1/system/status").json()["llm"]["routing"]["tiers"]["small"] == "luna"
         chk = c.get("/api/v1/system/models/check").json()
         assert chk["ok"] is False and chk["deployments"][0]["error"] == "DeploymentNotFound"
+
+
+def test_cancel_stops_a_run_at_the_next_progress_write_and_goes_back_to_the_outline():
+    """The author can stop a run: it ends as cancelled (not failed), nothing is swallowed by the steps' own error handling, and the report is back at the outline."""
+    import threading
+    import time
+
+    from app.db import Database
+    from app.models import Job
+    from app.services.jobs import JobRunner
+
+    import tempfile
+    from pathlib import Path
+    d = Path(tempfile.mkdtemp())
+    db = Database(f"sqlite:///{d / 'cancel.db'}", d)
+    db.create_all()
+    from app.models import Report
+    with db.session() as s:
+        r = Report(id="r_cancel", title="t", topic="t", description="", lang="de")
+        s.add(r)
+        s.flush()
+        rid = r.id
+        r.state = "COLLECTING"
+    runner = JobRunner(db, workers=1)
+    seen = []
+    runner.on_cancel = lambda report_id, kind: seen.append((report_id, kind))
+    started = threading.Event()
+
+    def work(prog):
+        started.set()
+        for i in range(200):
+            try:
+                prog.update("reading", i, 200)  # a step's own `except Exception` must not catch the stop
+            except Exception:  # noqa: BLE001
+                pass
+            time.sleep(0.02)
+
+    jid = runner.submit(rid, "research", work)
+    assert started.wait(3)
+    assert runner.cancel(rid).id == jid
+    assert runner.active(rid)  # still counts as busy until the run has really ended
+    runner._futures[jid].result(timeout=5)
+    with db.session() as s:
+        j = s.get(Job, jid)
+        assert j.status == "cancelled" and j.error is None
+    assert seen == [(rid, "research")]
+    assert runner.cancel(rid) is None  # nothing left to stop
+    runner.shutdown()

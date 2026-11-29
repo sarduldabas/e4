@@ -3,3 +3,4 @@ uvicorn[standard]>=0.29
 pydantic>=2.6
 openai>=1.99
 azure-identity>=1.17
+anthropic>=0.60

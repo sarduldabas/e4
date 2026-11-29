@@ -756,3 +756,52 @@ def test_the_runner_tells_the_client_which_agent_it_works_for():
     except Exception:  # noqa: BLE001
         pass
     assert seen[:1] == ["source-screener"] and CURRENT_AGENT.get() is None
+
+
+# ---------------------------------------------------------------------------------- Claude deployments (Anthropic API of Foundry)
+def _claude_settings(**kw):
+    from app.config import LlmSettings
+
+    base = dict(endpoint="https://x.services.ai.azure.com", api_key="k", deployment="gpt-6-luna",
+                tier_deployments={"small": "gpt-6-luna", "standard": "claude-sonnet-5-5", "strong": "claude-sonnet-5-5", "vision": "claude-sonnet-5-5"})
+    base.update(kw)
+    return LlmSettings(**base)
+
+
+def test_claude_deployments_are_told_apart_and_web_search_stays_on_the_openai_api():
+    s = _claude_settings(anthropic_deployments=("my-sonnet",))
+    assert s.is_claude("claude-sonnet-5-5") and s.is_claude("my-sonnet") and not s.is_claude("gpt-6-luna")
+    assert s.openai_deployment_for("standard") == "gpt-6-luna"  # the tier is Claude, web search needs the OpenAI API
+    assert s.openai_deployment_for("small") == "gpt-6-luna"
+
+
+def test_endpoint_pasted_with_the_anthropic_or_openai_path_is_cleaned():
+    from app.config import _clean_endpoint
+
+    for v in ("https://x.services.ai.azure.com/anthropic", "https://x.services.ai.azure.com/anthropic/", "https://x.services.ai.azure.com/openai/v1", "https://x.services.ai.azure.com/"):
+        assert _clean_endpoint(v) == "https://x.services.ai.azure.com"
+
+
+def test_claude_call_uses_the_messages_api_with_json_instruction_images_and_usage():
+    from types import SimpleNamespace as NS
+
+    from app.llm import AzureOpenAIClient
+
+    seen = {}
+
+    class Messages:
+        def create(self, **kw):
+            seen.update(kw)
+            return NS(content=[NS(type="text", text='Here you go: {"ok": true, "n": 2}')], usage=NS(input_tokens=11, output_tokens=7))
+
+    client = AzureOpenAIClient(_claude_settings())
+    client._claude = NS(messages=Messages())
+    out = client.complete_json("SYS", "hello", tier="strong", images=["data:image/png;base64,AAAA"])
+    assert out == {"ok": True, "n": 2}  # a sentence around the object is tolerated
+    assert seen["model"] == "claude-sonnet-5-5" and seen["max_tokens"] == 16000 and seen["system"].startswith("SYS")
+    assert "one JSON object" in seen["system"]
+    parts = seen["messages"][0]["content"]
+    assert parts[0] == {"type": "text", "text": "hello"} and parts[1]["source"] == {"type": "base64", "media_type": "image/png", "data": "AAAA"}
+    assert client.last_usage == {"prompt_tokens": 11, "completion_tokens": 7}
+    assert client.model_for("standard", web=True) == "gpt-6-luna" and client.model_for("standard") == "claude-sonnet-5-5"
+    assert client.model_for("small") == "gpt-6-luna"

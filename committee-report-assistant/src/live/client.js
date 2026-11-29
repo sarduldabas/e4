@@ -72,6 +72,7 @@ export const api = {
   interview: (rid) => get(`${R(rid)}/interview`),
   turn: (rid, text, done = false) => post(`${R(rid)}/interview/turn`, { text, done }),
   approveOutline: (rid) => post(`${R(rid)}/outline/approve`),
+  cancelJob: (rid) => post(`${R(rid)}/jobs/cancel`),
   rerun: (rid, sections) => post(`${R(rid)}/research/rerun`, sections ? { sections } : {}),
   // the evidence behind the draft
   findings: (rid) => get(`${R(rid)}/findings`),

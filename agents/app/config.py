@@ -27,7 +27,7 @@ def load_env_file(path: Path = ENV_FILE) -> None:
 def _clean_endpoint(value: str) -> str:
     """Accept what people paste: trailing slash, or a URL that already ends in /openai/v1, /responses or /chat/completions."""
     v = value.strip().rstrip("/")
-    for suffix in ("/chat/completions", "/responses", "/openai/v1", "/openai"):
+    for suffix in ("/chat/completions", "/responses", "/openai/v1", "/openai", "/anthropic/v1/messages", "/anthropic/v1", "/anthropic"):
         if v.lower().endswith(suffix):
             v = v[: -len(suffix)]
     return v.rstrip("/")
@@ -64,6 +64,8 @@ class LlmSettings:
     tenant_id: str = ""  # Entra ID only: optional tenant (directory) id for the browser sign-in
     entra_scope_explicit: bool = False  # True when AZURE_OPENAI_ENTRA_SCOPE was set by the user
     timeout_seconds: float = 20.0
+    anthropic_deployments: tuple = ()  # deployment names that are Claude models but do not have "claude" in the name (AZURE_ANTHROPIC_DEPLOYMENTS, comma separated)
+    max_output_tokens: int = 16000  # Claude (Anthropic API) needs an explicit limit for the answer
     tier_deployments: dict = field(default_factory=dict)  # optional: small / standard / strong / vision -> deployment name
     agent_deployments: dict = field(default_factory=dict)  # optional: agent id -> deployment name (AZURE_OPENAI_DEPLOYMENT_<AGENT_ID>), beats the tier
 
@@ -79,6 +81,22 @@ class LlmSettings:
         The agent is the one the runner is working for (see CURRENT_AGENT) unless given."""
         agent = agent or CURRENT_AGENT.get()
         return (self.agent_deployments.get(agent or "") or self.tier_deployments.get(tier or "") or self.deployment).strip()
+
+    def is_claude(self, deployment: str | None) -> bool:
+        """Claude models are reached through the Anthropic API of Foundry (<endpoint>/anthropic), all others through the OpenAI API (<endpoint>/openai/v1).
+        A deployment is Claude when its name says so, or when it is listed in AZURE_ANTHROPIC_DEPLOYMENTS."""
+        d = (deployment or "").strip().lower()
+        return bool(d) and ("claude" in d or d in {a.lower() for a in self.anthropic_deployments})
+
+    def openai_deployment_for(self, tier: str | None, agent: str | None = None) -> str:
+        """The deployment for things only the OpenAI API can do (web search): the one of this tier when it is not Claude, else the first one that is not."""
+        d = self.deployment_for(tier, agent)
+        if d and not self.is_claude(d):
+            return d
+        for cand in (self.deployment, *(self.tier_deployments.get(t, "") for t in TIERS), *self.agent_deployments.values()):
+            if cand and not self.is_claude(cand):
+                return cand
+        return d
 
     def routing(self) -> dict:
         """What goes where, for the health page: the default, each tier, and the agents that have their own deployment."""
@@ -145,6 +163,8 @@ def load_settings() -> Settings:
             entra_browser=_flag("AZURE_ENTRA_BROWSER", True),
             tenant_id=_first("AZURE_TENANT_ID", "AZURE_AI_TENANT_ID", "TENANT_ID"),
             timeout_seconds=float(env("LLM_TIMEOUT_SECONDS", "20") or 20),
+            anthropic_deployments=tuple(x.strip() for x in env("AZURE_ANTHROPIC_DEPLOYMENTS", "").split(",") if x.strip()),
+            max_output_tokens=int(env("LLM_MAX_OUTPUT_TOKENS", "16000") or 16000),
             tier_deployments={t: env(f"AZURE_OPENAI_DEPLOYMENT_{t.upper()}", "").strip() for t in TIERS},
             agent_deployments=_agent_deployments(),
         ),

@@ -17,12 +17,18 @@ class Busy(Exception):
     pass
 
 
+class Cancelled(BaseException):
+    """The author stopped the run. A BaseException on purpose: the `except Exception` blocks of the steps (which turn a failed source or model call into
+    a note and carry on) must not swallow it. It travels through the thread pools of the steps to the job runner, which ends the job as cancelled."""
+
+
 class Progress:
     """Progress of one job. Besides the step and the counter it keeps when every step started and when each message was written, so the page can show
     how long each step took and how long a run has been going. A message may be a pair (German, English); the report's language picks one."""
 
-    def __init__(self, db: Database, job_id: str):
+    def __init__(self, db: Database, job_id: str, cancelled: "Callable[[], bool] | None" = None):
         self._db, self.job_id, self._lock = db, job_id, threading.Lock()
+        self._cancelled = cancelled or (lambda: False)
         self._log: list[str] = []
         self._log_at: list[str] = []
         self._steps: list[list[str]] = []
@@ -35,7 +41,13 @@ class Progress:
             self._lang = (r.lang if r and r.lang else "de")
         return self._lang
 
+    def check(self) -> None:
+        """Called at every progress write: a stopped run ends at the next one (a model call that is already on its way finishes first)."""
+        if self._cancelled():
+            raise Cancelled()
+
     def update(self, step: str, done: int | None = None, total: int | None = None, message: "str | tuple[str, str] | None" = None) -> None:
+        self.check()
         with self._lock:
             with self._db.session() as s:
                 stamp = now().isoformat()
@@ -62,6 +74,7 @@ class Progress:
 
     def sub(self, kind: str, done: int, total: int) -> None:
         """A count inside the current step ("sources", 3 of 8), for the page; the step's own counter is not touched."""
+        self.check()
         with self._lock, self._db.session() as s:
             j = s.get(Job, self.job_id)
             if j:
@@ -80,11 +93,25 @@ class JobRunner:
         self._db, self._inline = db, inline
         self._pool = None if inline else ThreadPoolExecutor(max_workers=workers, thread_name_prefix="job")
         self._futures: dict[str, Future] = {}
+        self._stop: set[str] = set()  # ids of jobs the author has stopped
+        self.on_cancel: "Callable[[str, str], None] | None" = None  # (report id, job kind): puts the report back to a state the author can continue from
         self._lock = threading.Lock()
 
     def active(self, report_id: str) -> Job | None:
         with self._db.session() as s:
-            return s.query(Job).filter(Job.report_id == report_id, Job.status.in_(["queued", "running"])).first()
+            return s.query(Job).filter(Job.report_id == report_id, Job.status.in_(["queued", "running", "cancelling"])).first()
+
+    def cancel(self, report_id: str) -> Job | None:
+        """Stop the running job of a report. It ends at its next progress write; until then it is shown as "cancelling"."""
+        with self._lock, self._db.session() as s:
+            j = s.query(Job).filter(Job.report_id == report_id, Job.status.in_(["queued", "running"])).first()
+            if not j:
+                return None
+            self._stop.add(j.id)
+            j.status = "cancelling"
+            s.flush()
+            s.expunge(j)
+            return j
 
     def submit(self, report_id: str, kind: str, fn: Callable[[Progress], None]) -> str:
         with self._lock:
@@ -104,17 +131,34 @@ class JobRunner:
     def _execute(self, job_id: str, fn: Callable[[Progress], None]) -> None:
         with self._db.session() as s:
             j = s.get(Job, job_id)
-            j.status, j.started_at = "running", now()
-        prog = Progress(self._db, job_id)
+            if j.status != "cancelling":  # stopped while it was waiting: stays "cancelling" until the runner ends it
+                j.status = "running"
+            j.started_at = now()
+        prog = Progress(self._db, job_id, cancelled=lambda: job_id in self._stop)
+        kind = report_id = ""
+        with self._db.session() as s:
+            j = s.get(Job, job_id)
+            kind, report_id = j.kind, j.report_id
         try:
+            if job_id in self._stop:  # stopped while it was still waiting for a worker
+                raise Cancelled()
             fn(prog)
             status, error = "done", None
+        except Cancelled:
+            status, error = "cancelled", None
         except Exception as e:  # noqa: BLE001  the job must always end in a final state
             log.error("job %s failed: %s", job_id, traceback.format_exc())
             status, error = "failed", f"{e.__class__.__name__}: {e}"[:1000]
+        if status == "cancelled":  # put the report back first, then show the job as cancelled: the page then never sees the old state
+            try:
+                if self.on_cancel:
+                    self.on_cancel(report_id, kind)
+            except Exception:  # noqa: BLE001
+                log.error("after cancelling job %s: %s", job_id, traceback.format_exc())
         with self._db.session() as s:
             j = s.get(Job, job_id)
             j.status, j.error, j.finished_at = status, error, now()
+        self._stop.discard(job_id)
 
     def wait(self, job_id: str, timeout: float = 120) -> None:
         f = self._futures.get(job_id)

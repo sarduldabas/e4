@@ -1,4 +1,4 @@
-"""Thin wrapper around the Azure OpenAI / Microsoft Foundry chat API.
+"""Thin wrapper around the Microsoft Foundry model APIs: the OpenAI API (GPT and others) and the Anthropic API (Claude).
 
 One method, `complete_json(system, user)`, returns a parsed JSON object. Agents depend on the `LlmClient`
 protocol only, so tests can pass a fake and a different provider can be added without touching the agents.
@@ -35,7 +35,13 @@ def _parse_json(text: str) -> dict:
     try:
         data = json.loads(text)
     except json.JSONDecodeError as e:
-        raise LlmError(f"model answer is not valid JSON ({e.msg})") from e
+        a, b = text.find("{"), text.rfind("}")  # a model without a JSON mode may add a sentence before or after the object
+        try:
+            data = json.loads(text[a:b + 1]) if 0 <= a < b else None
+        except json.JSONDecodeError:
+            data = None
+        if data is None:
+            raise LlmError(f"model answer is not valid JSON ({e.msg})") from e
     if not isinstance(data, dict):
         raise LlmError("model answer is not a JSON object")
     return data
@@ -57,12 +63,16 @@ class AzureOpenAIClient:
         self._s = settings
         self.model = settings.deployment
         self._client = None
+        self._claude = None
+        self._token = None  # the Entra ID token provider, shared by both clients
         self._lock = threading.Lock()
         self._tls = threading.local()
 
-    def model_for(self, tier: str | None, with_images: bool = False) -> str:
+    def model_for(self, tier: str | None, with_images: bool = False, web: bool = False) -> str:
         """The deployment a call of this tier goes to (a call with pictures goes to the vision deployment). Used for the audit trail, so that the
         tokens of each model are counted under its own name when the tiers run on different deployments."""
+        if web:
+            return self._s.openai_deployment_for(tier)
         return self._s.deployment_for("vision" if with_images else tier)
 
     @property
@@ -70,25 +80,72 @@ class AzureOpenAIClient:
         """Token usage of the last call made by the calling thread."""
         return getattr(self._tls, "usage", {})
 
+    def _credential(self):
+        """The API key, or a token provider for the Azure account. Called under the lock."""
+        s = self._s
+        if s.use_entra_id and not s.api_key:
+            if self._token is None:
+                from azure.identity import get_bearer_token_provider
+
+                from .entra import build_credential
+
+                # Sign in once, here: callers hold the lock, so parallel agent calls wait for one sign-in (and one browser tab)
+                # instead of each opening its own. A failure leaves nothing behind, so the next call retries.
+                self._token = get_bearer_token_provider(build_credential(s), s.scope)
+            return self._token
+        return s.api_key
+
+    def _build_claude(self):
+        from anthropic import AnthropicFoundry  # imported late: only needed when a Claude deployment is used
+
+        s = self._s
+        credential = self._credential()
+        kw = {"azure_ad_token_provider": credential} if callable(credential) else {"api_key": credential}
+        return AnthropicFoundry(base_url=f"{s.endpoint}/anthropic", timeout=s.timeout_seconds, max_retries=2, **kw)
+
+    def _claude_client(self):
+        with self._lock:
+            if self._claude is None:
+                self._claude = self._build_claude()
+        return self._claude
+
+    def _complete_claude(self, model: str, system: str, user: str, images: list[str] | None):
+        """One JSON answer from a Claude deployment (Anthropic Messages API). Returns (text, prompt_tokens, completion_tokens)."""
+        content: list = [{"type": "text", "text": user}]
+        for u in images or []:
+            m = re.match(r"data:([\w/+.-]+);base64,(.*)$", u, flags=re.S)
+            content.append({"type": "image", "source": {"type": "base64", "media_type": m.group(1), "data": m.group(2)} if m else {"type": "url", "url": u}})
+        res = self._claude_client().messages.create(
+            model=model, max_tokens=self._s.max_output_tokens,
+            system=f"{system}\n\nAnswer with one JSON object and nothing else: no text before or after it, no code fence.",
+            messages=[{"role": "user", "content": content}])
+        text = "".join(getattr(b, "text", "") or "" for b in (res.content or []) if getattr(b, "type", "") == "text")
+        u = getattr(res, "usage", None)
+        return text, getattr(u, "input_tokens", 0) or 0, getattr(u, "output_tokens", 0) or 0
+
     def _build(self):
         from openai import AzureOpenAI, OpenAI  # imported late so rules-only setups start without the SDK
 
         s = self._s
-        credential = s.api_key
-        if s.use_entra_id and not s.api_key:
-            from azure.identity import get_bearer_token_provider
-
-            from .entra import build_credential
-
-            # Sign in once, here: _build runs under the lock, so parallel agent calls wait for one sign-in (and one browser tab)
-            # instead of each opening its own. A failure leaves no client behind, so the next call retries.
-            credential = get_bearer_token_provider(build_credential(s), s.scope)
+        credential = self._credential()
         if s.api_version:
             kw = {"azure_ad_token_provider": credential} if callable(credential) else {"api_key": credential}
             return AzureOpenAI(azure_endpoint=s.endpoint, api_version=s.api_version, timeout=s.timeout_seconds, max_retries=2, **kw)
         return OpenAI(base_url=f"{s.endpoint}/openai/v1/", api_key=credential, timeout=s.timeout_seconds, max_retries=2)
 
     def complete_json(self, system: str, user: str, *, tier: str | None = None, images: list[str] | None = None) -> dict:
+        model = self._s.deployment_for("vision" if images else tier)
+        if self._s.is_claude(model):
+            try:
+                text, pt, ct = self._complete_claude(model, system, user, images)
+            except LlmError:
+                raise
+            except Exception as e:  # noqa: BLE001
+                raise LlmError(_describe(e)) from e
+            self._tls.usage = {"prompt_tokens": pt, "completion_tokens": ct}
+            if not text.strip():
+                raise LlmError("model returned an empty answer")
+            return _parse_json(text)
         content: object = user
         if images:
             content = [{"type": "text", "text": user}] + [{"type": "image_url", "image_url": {"url": u}} for u in images]
@@ -97,7 +154,7 @@ class AzureOpenAIClient:
                 if self._client is None:
                     self._client = self._build()
             res = self._client.chat.completions.create(
-                model=self._s.deployment_for("vision" if images else tier),
+                model=model,
                 messages=[{"role": "system", "content": system}, {"role": "user", "content": content}],
                 response_format={"type": "json_object"},
             )
@@ -124,7 +181,7 @@ class AzureOpenAIClient:
                 if self._client is None:
                     self._client = self._build()
             kw = {"instructions": instructions} if instructions else {}
-            res = self._client.responses.create(model=self._s.deployment_for(tier), input=query, tools=[{"type": self._s.web_search_tool}], **kw)
+            res = self._client.responses.create(model=self._s.openai_deployment_for(tier), input=query, tools=[{"type": self._s.web_search_tool}], **kw)
         except LlmError:
             raise
         except Exception as e:  # noqa: BLE001
@@ -152,6 +209,12 @@ class AzureOpenAIClient:
     def ping(self, deployment: str | None = None) -> dict:
         """Tiny call used by GET /health/llm to check the connection and credentials. `deployment` tests one named deployment (GET /health/models)."""
         started = time.perf_counter()
+        if deployment and self._s.is_claude(deployment):
+            try:
+                text, _, _ = self._complete_claude(deployment, "Reply with a JSON object.", 'Return {"ok": true}.', None)
+            except Exception as e:  # noqa: BLE001
+                raise LlmError(_describe(e)) from e
+            return {"ok": bool(text.strip()), "latency_ms": round((time.perf_counter() - started) * 1000)}
         if deployment:
             try:
                 with self._lock:

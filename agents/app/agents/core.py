@@ -149,6 +149,8 @@ class AgentRunner:
             with_images = bool(agent.images(inp))
         except Exception:  # noqa: BLE001  the name is for the audit trail only
             with_images = False
+        if getattr(agent, "uses_web_search", False):  # web search runs on the OpenAI API: the deployment may not be the tier's own
+            return pick(agent.tier, with_images, web=True)
         return pick(agent.tier, with_images)
 
     def _ask(self, agent: BaseAgent, inp: BaseModel) -> tuple[BaseModel, dict]:

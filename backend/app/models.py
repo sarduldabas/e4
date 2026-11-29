@@ -298,7 +298,7 @@ class Job(Base):
     id: Mapped[str] = _id("j")
     report_id: Mapped[str] = mapped_column(ForeignKey("reports.id", ondelete="CASCADE"), index=True)
     kind: Mapped[str] = mapped_column(String(20))  # outline | collect | analyse | generate | feedback
-    status: Mapped[str] = mapped_column(String(10), default="queued")  # queued|running|done|failed
+    status: Mapped[str] = mapped_column(String(10), default="queued")  # queued|running|cancelling|cancelled|done|failed
     progress: Mapped[dict] = mapped_column(JSON, default=dict)  # {"step": "...", "done": 3, "total": 7, "log": [...]}
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=now)

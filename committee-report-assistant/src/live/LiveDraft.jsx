@@ -316,7 +316,8 @@ export default function LiveDraft({ rid, c, reload, layouts, lang, toast, go, of
   }
   if (!c.deck && working) {
     const retry = () => run('retry', async () => { await (c.state === 'FINDINGS_REVIEW' ? api.buildDeck(rid) : api.rerun(rid, null)); await reload(); });
-    return <Running rid={rid} c={c} busy={busy} onRetry={retry} offline={offline} />;
+    const cancel = () => run('cancel', async () => { await api.cancelJob(rid); await reload(); toast(t('Stopped. Nothing already made was lost.')); });
+    return <Running rid={rid} c={c} busy={busy} onRetry={retry} onCancel={cancel} offline={offline} />;
   }
   if (!c.deck && c.state !== 'DECK_REVIEW') return <div className="lv-stage"><p className="muted"><Spin /> {t('Loading…')}</p></div>;
   return <Editor rid={rid} c={c} reload={reload} layouts={layouts} lang={lang} toast={toast} />;

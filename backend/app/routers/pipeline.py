@@ -198,6 +198,11 @@ def material_dismiss(rid: str, uid: str, request: Request):
     return orch(request).material_dismiss(rid, uid)
 
 
+@router.post("/jobs/cancel", summary="Stop the running step (research, draft, rerun). The draft that exists stays; a first run goes back to the outline")
+def cancel_job(rid: str, request: Request):
+    return orch(request).cancel(rid)
+
+
 @router.get("/jobs/{job_id}")
 def job(rid: str, job_id: str, request: Request):
     return orch(request).job(rid, job_id)

@@ -62,6 +62,8 @@ The Brief agent has two implementations behind the same endpoint:
 - **Rules agent** (`app/agents/brief_agent.py`): the safety net. If the model times out, errors or answers something unusable,
   the user gets the rules result and `agent.mode` is `"rules"` with `agent.note` saying why. After a failure the model is skipped for 30 s.
 
+Claude models (deployment name contains `claude`) are called through Foundry's Anthropic API (`<endpoint>/anthropic`), all others through the OpenAI API; web search always uses a non-Claude deployment. Needs the `anthropic` package (in requirements.txt).
+
 Setup: copy `.env.example` to `.env` in this folder and fill in `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT` (the deployment name) and
 **either** `AZURE_OPENAI_API_KEY` **or** `AZURE_USE_ENTRA_ID=true` (no key; sign in with your Azure account). Restart the agents service, then check the connection.
 
