@@ -150,7 +150,6 @@ h3 { font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
 .lang button:hover { color: var(--ink); }
 .lang button.on { background: var(--surface); color: var(--ink); box-shadow: var(--shadow-1); }
 .lang button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.secure { white-space: nowrap; display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-3); }
 .who { display: flex; flex-direction: column; align-items: flex-end; line-height: 1.2; }
 .who-name { font-weight: 500; font-size: 13.5px; }
 .who-dept { font-size: 12px; color: var(--ink-3); }
@@ -623,8 +622,6 @@ textarea.notes { height: auto; padding: 10px 14px; line-height: 1.5; resize: ver
 
 /* ----------------------------- Responsive ---------------------------------- */
 @media (max-width: 1560px) {
-  .topbar:not(.plain) .secure { font-size: 0; gap: 0; }
-  .topbar:not(.plain) .secure svg { width: 16px; height: 16px; }
 }
 @media (max-width: 1240px) {
   .an-grid { grid-template-columns: minmax(0, 1fr) 340px; }
@@ -632,7 +629,6 @@ textarea.notes { height: auto; padding: 10px 14px; line-height: 1.5; resize: ver
   .rep-grid { grid-template-columns: 150px minmax(0, 1fr); }
   .canvas-col { position: static; }
   .panel { grid-column: 1 / -1; position: static; display: grid; grid-template-columns: repeat(3, 1fr); }
-  .tb-right .secure { display: none; }
 }
 @media (max-width: 1020px) {
   .topbar-in { grid-template-columns: auto 1fr; }

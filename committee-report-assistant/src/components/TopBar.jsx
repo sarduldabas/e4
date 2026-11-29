@@ -1,5 +1,5 @@
 import { t } from '../i18n.js';
-import { Check, ChevronDown, History, Share2, Lock, LayoutGrid } from 'lucide-react';
+import { Check, ChevronDown, History, Share2, LayoutGrid } from 'lucide-react';
 import { Avatars } from './ui.jsx';
 import { briefStrength } from '../workspace.js';
 import ModeToggle from '../live/ModeToggle.jsx';
@@ -65,7 +65,6 @@ export function TopBar({ ws, assessment, stage, canGo, onStage, onHome, onVersio
         <div className="tb-right">
           <ModeToggle mode={mode} setMode={setMode} />
           <LangToggle lang={lang} setLang={setLang} />
-          <span className="secure" title={t("Designed to run inside the Volkswagen cloud environment")}><Lock size={13} /> {t("Stays in VW environment")}</span>
           <button className="ghost-pill" onClick={onVersions}><History size={15} /> {ws.version} <span className="muted">{t("· Draft")}</span> <ChevronDown size={14} /></button>
           <Avatars ids={['kw', 'jm', 'ls']} size={28} />
           <button className="btn sm" onClick={onShare}><Share2 size={15} /> {t("Share")}</button>
@@ -83,7 +82,6 @@ export function HomeBar({ onHome, lang, setLang, mode, setMode }) {
         <div className="tb-right">
           <ModeToggle mode={mode} setMode={setMode} />
           <LangToggle lang={lang} setLang={setLang} />
-          <span className="secure"><Lock size={13} /> {t("Stays in VW environment")}</span>
           <span className="who"><span className="who-name">{t("Katrin Weber")}</span><span className="who-dept">{t("Technical Development")}</span></span>
           <Avatars ids={['kw']} size={32} />
         </div>

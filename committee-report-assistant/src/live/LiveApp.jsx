@@ -1,6 +1,6 @@
 // Live mode: the same product, but every screen works on the real backend (reports, files, agents, deck, audit).
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowUp, Check, History, Lock, Mic, ScrollText, Trash2, AlertTriangle, ServerCrash, Cpu } from 'lucide-react';
+import { ArrowUp, Check, History, Mic, ScrollText, Trash2, AlertTriangle, ServerCrash, Cpu } from 'lucide-react';
 import { t } from '../i18n.js';
 import { Brand, LangToggle } from '../components/TopBar.jsx';
 import ModeToggle from './ModeToggle.jsx';
@@ -76,7 +76,6 @@ function LiveBar({ c, tab, setTab, onHome, lang, setLang, mode, setMode, st }) {
         <div className="tb-right">
           <ModeToggle mode={mode} setMode={setMode} />
           <LangToggle lang={lang} setLang={setLang} />
-          <span className="secure" title={st?.llm?.configured ? `${st.llm.deployment || ''} · ${st.llm.auth || ''}` : t('Stays in VW environment')}><Lock size={13} /> {t('Stays in VW environment')}</span>
           {c && <span className="ghost-pill static"><History size={15} /> {c.version} <span className="muted">{t('· Draft')}</span></span>}
           <button className={`btn sm${tab === 'audit' ? ' on' : ''}`} onClick={() => setTab('audit')}><ScrollText size={15} /> {t('Agent log')}</button>
         </div>
@@ -113,7 +112,7 @@ function LiveHome({ onOpen, toast, lang, setLang, mode, setMode, st, check }) {
     <>
       <header className="topbar plain"><div className="topbar-in">
         <div className="tb-left"><Brand onClick={() => {}} /></div>
-        <div className="tb-right"><ModeToggle mode={mode} setMode={setMode} /><LangToggle lang={lang} setLang={setLang} /><span className="secure"><Lock size={13} /> {t('Stays in VW environment')}</span></div>
+        <div className="tb-right"><ModeToggle mode={mode} setMode={setMode} /><LangToggle lang={lang} setLang={setLang} /></div>
       </div></header>
       <StatusBanner st={st} check={check} />
       <main className="home">

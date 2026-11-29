@@ -577,8 +577,6 @@ export default {
  "{n} slides": "{n} Folien",
  "Language": "Sprache",
  "Progress": "Fortschritt",
- "Designed to run inside the Volkswagen cloud environment": "Für den Betrieb in der Volkswagen-Cloud-Umgebung ausgelegt",
- "Stays in VW environment": "Bleibt in der VW-Umgebung",
  "· Draft": "· Entwurf",
  "Share": "Teilen",
  "Source {n}": "Quelle {n}",
