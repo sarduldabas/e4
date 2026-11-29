@@ -12,6 +12,8 @@ const STEPS = [['reading', 'Reading your material', 'Reader'], ['planning', 'Pla
   ['gaps', 'Closing the gaps', 'Research planner'], ['assets', 'Looking at pictures and charts', 'Asset analyst'], ['analysing', 'Analysing the sections', 'Analyst'],
   ['red-team', 'Cross-checking the whole draft', 'Cross-checker'], ['storyline', 'Planning the storyline', 'Storyline architect'], ['writing slides', 'Writing the slides', 'Slide writer'],
   ['building file', 'Building the PowerPoint file', 'Builder']];
+// how much of the whole run each step is (in %); a guess from typical runs, so the percentage moves evenly instead of in equal steps
+const WEIGHT = { reading: 20, planning: 4, searching: 14, gaps: 8, assets: 10, analysing: 22, 'red-team': 6, storyline: 4, 'writing slides': 8, 'building file': 4 };
 const ALIAS = { extracting: 'reading', screening: 'searching', collected: 'assets', analysed: 'red-team', done: 'building file' };
 
 const SUB = { sources: '{d} of {n} sources', passages: '{d} of {n} text passages' };
@@ -25,7 +27,9 @@ export function Running({ rid, c, onRetry, busy, onBack, offline }) {
   const idx = failed ? idxNow : top.current;
   // how far inside the current step: a count of its own (sources, text passages), or the section counter of the analysis and the slide writing
   const frac = p.sub?.total ? p.sub.done / p.sub.total : ['analysing', 'writing slides'].includes(keyOf(p.step)) && p.total ? Math.min(1, p.done / p.total) : 0;
-  const pct = finished ? 100 : Math.min(99, Math.round(((idx + frac) / STEPS.length) * 100));
+  const before = STEPS.slice(0, idx).reduce((a, [k]) => a + WEIGHT[k], 0);
+  const total = STEPS.reduce((a, [k]) => a + WEIGHT[k], 0);
+  const pct = finished ? 100 : Math.min(99, Math.round(((before + WEIGHT[STEPS[idx][0]] * frac) / total) * 100));
   const skew = useRef(0); if (j?.now) skew.current = Date.now() - utc(j.now);
   const now = useNow(1000, !failed && !finished) - skew.current;
   const t0 = utc(j?.started_at || j?.created_at) || now; const end = utc(j?.finished_at) || now;
@@ -37,6 +41,7 @@ export function Running({ rid, c, onRetry, busy, onBack, offline }) {
   const spent = {}; const marks = p.steps || [];
   marks.forEach(([k, at], i) => { const to = marks[i + 1] ? utc(marks[i + 1][1]) : end; spent[keyOf(k)] = (spent[keyOf(k)] || 0) + Math.max(0, (to - utc(at)) / 1000); });
   const stepTitle = t(STEPS[idx][1]);
+  const left = !failed && !finished && pct >= 12 && elapsed >= 45 ? Math.max(30, Math.round((elapsed * (100 - pct)) / pct / 30) * 30) : null; // a rough guess from the pace so far, in half minutes
   useRunTitle(failed ? t('Stopped') : `${pct} % · ${stepTitle}`, finished);
   const calls = act.calls || 0;
   let hint = null;
@@ -52,10 +57,20 @@ export function Running({ rid, c, onRetry, busy, onBack, offline }) {
         <p className="lede">{failed ? j.error : t('The agents work through your material. You can leave this page: the work continues on the server and the draft opens here when it is ready.')}</p>
       </header>
 
-      <div className="run-bar" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}><i style={{ width: `${pct}%` }} /></div>
+      <div className="run-hero">
+        <div className={`run-ring${failed ? ' failed' : finished ? ' done' : ''}`} role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={t('Overall progress')}>
+          <svg viewBox="0 0 100 100" aria-hidden="true"><circle className="rr-track" cx="50" cy="50" r="44" /><circle className="rr-fill" cx="50" cy="50" r="44" strokeDasharray={2 * Math.PI * 44} strokeDashoffset={2 * Math.PI * 44 * (1 - pct / 100)} /></svg>
+          <span className="rr-num">{failed ? '!' : pct}<small>{failed ? '' : ' %'}</small></span>
+        </div>
+        <div className="run-hero-text">
+          <span className="rh-step">{t('Step {n} of {m}', { n: idx + 1, m: STEPS.length })}</span>
+          <strong className="rh-title">{stepTitle}</strong>
+          <span className="rh-sub">{p.sub?.total ? t(SUB[p.sub.kind] || '{d} of {n}', { d: p.sub.done, n: p.sub.total }) : failed ? '' : t('{p} % done, {r} % to go', { p: pct, r: 100 - pct })}</span>
+          <span className="rh-time"><Clock size={14} /> {failed ? t('Stopped after {t}', { t: fmtDur(elapsed) }) : t('Running for {t}', { t: fmtDur(elapsed) })}{left ? <> · {t('about {t} left', { t: left < 90 ? t('1 min') : t('{n} min', { n: Math.round(left / 60) }) })}</> : null}</span>
+        </div>
+      </div>
+      <div className="run-bar" aria-hidden="true"><i style={{ width: `${pct}%` }} /></div>
       <div className="run-strip" aria-live="off">
-        <span className="rs-clock"><Clock size={15} /> {failed ? t('Stopped after {t}', { t: fmtDur(elapsed) }) : t('Running for {t}', { t: fmtDur(elapsed) })}</span>
-        <span>{t('Step {n} of {m}', { n: idx + 1, m: STEPS.length })} · <strong>{stepTitle}</strong>{p.sub?.total ? <> · {t(SUB[p.sub.kind] || '{d} of {n}', { d: p.sub.done, n: p.sub.total })}</> : null}</span>
         {!failed && <span className={`rs-live${quiet > 90 ? ' slow' : ''}`}><i />{calls ? (quiet > 90 ? t('Last agent call {t} ago', { t: fmtDur(quiet) }) : t('Agents active · last call {t} ago', { t: fmtDur(quiet) })) : t('Agents starting')}</span>}
       </div>
       {hint && <p className={`run-hint ${hint[0]}`} role="status">{hint[0] === 'warn' ? <AlertTriangle size={15} /> : <Loader2 size={15} className="spin" />} {hint[1]}</p>}
@@ -69,6 +84,7 @@ export function Running({ rid, c, onRetry, busy, onBack, offline }) {
               <li key={k} className={st}>
                 <span className="rs-ico">{st === 'done' ? <Check size={14} strokeWidth={2.6} /> : st === 'active' ? <Loader2 size={14} className="spin" /> : failed && i === idx ? <AlertTriangle size={14} /> : <CircleDashed size={14} />}</span>
                 <span className="rs-main"><strong>{t(title)}</strong><span className="mono">{t(agent)}</span></span>
+                {st === 'active' && p.sub?.total ? <span className="rs-pct">{Math.round((p.sub.done / p.sub.total) * 100)} %</span> : null}
                 {secs > 0 && st !== 'todo' && <span className="rs-time mono">{secs < 1 ? '' : fmtDur(secs)}</span>}
               </li>
             );
