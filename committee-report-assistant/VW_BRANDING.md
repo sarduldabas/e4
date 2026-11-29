@@ -3,10 +3,6 @@
 Audience: GitHub Copilot, or any LLM coding assistant, working in this repository.
 Goal: make the prototype use the Volkswagen Group UI colours and typography. Nothing else changes.
 
-**Where things are:** this file lives in the front-end folder `committee-report-assistant/`. Every path below (`src/styles.css`, `index.html`, ...)
-and every command in section 5 is relative to that folder, not to the repository root. Do `cd committee-report-assistant` first.
-`git diff --stat` shows the same files with the prefix `committee-report-assistant/`. The overall project is described in `README.md` and the standing rules in `AGENTS.md` (repository root).
-
 ## 1. Inputs (fill these in before starting)
 
 | What | URL or location |
@@ -58,11 +54,11 @@ Fonts:
 
 | Token | Used for | Currently |
 |---|---|---|
-| `--f-sans` | All body text, UI, slides, charts | Geist |
-| `--f-serif` | Large display text: page headlines, section headlines, big numbers, slide cover title | Instrument Serif (regular and italic) |
-| `--f-mono` | Small technical labels (source numbers, step numbers) | Geist Mono |
+| `--f-sans` | All body text, UI, slides, charts | TheGroupTEXT (VW Group) |
+| `--f-serif` | Large display text: page headlines, section headlines, big numbers, slide cover title | TheGroupHEAD (VW Group, light and light italic) |
+| `--f-mono` | Small technical labels (source numbers, step numbers) | system monospace |
 
-Font loading is in `index.html` (Google Fonts link). The font stacks are in the `:root` block of `src/styles.css`.
+Font loading is in `index.html` (VW Group UI font stylesheets from `assets.groupui.vwapps.run`). The font stacks are in the `:root` block of `src/styles.css`.
 
 ## 4. Steps
 
@@ -81,7 +77,7 @@ Font loading is in `index.html` (Google Fonts link). The font stacks are in the 
 
 ## 5. Checks before finishing
 
-Run from the front-end folder `committee-report-assistant/`.
+Run from the repository root.
 
 ```
 npm install
@@ -136,11 +132,12 @@ what you could not determine, and any design-system rules that were out of scope
 
 ## 8. Change log and open questions (Copilot fills this in)
 
-Changed:
-- (none yet)
+Changed (applied 2026-11-29 from the values in the VW Group UI version of `src/styles.css` and `index.html`):
+- `:root` colour tokens: teal accent `#008075`, ink `#002733`, VW neutrals, status and risk colours, chart colours (`--chart-1` teal, `--chart-2` amber), avatars, dark-surface colours. The `--*-rgb` tokens match their colours.
+- Fonts: `--f-sans` is TheGroupTEXT, `--f-serif` is TheGroupHEAD, `--f-mono` is the system monospace. `index.html` loads the eight Group UI font stylesheets (HEAD light and light italic; TEXT regular, medium and bold, each with italic) and preconnects to `assets.groupui.vwapps.run` and `groupui-css.vwapps.run`.
+- Colour fallbacks inside `var(...)` that had crept into `live.css` were removed, so all colours come from the tokens.
 
 Open questions or values that could not be determined:
-- (none yet)
-
-Design-system rules outside this scope (not applied):
-- (none yet)
+- The font URLs were read from a photo of the file and four names were cut off at the edge; the endings `Italic.css` were completed. If a font does not load, check the file names in `index.html`.
+- The font host is not reachable from the build environment, so the new fonts were not seen in a browser by Claude. Please check long headlines, the stepper in the top bar and the display size (`.display`) on a machine that can load them.
+- `SlideCanvas.jsx` has two hex colours for the slide preview. They belong to the committee slide template, not to the app, and were left as they are.

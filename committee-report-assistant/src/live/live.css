@@ -380,13 +380,13 @@ select.lv-in { width: auto; height: 38px; padding-block: 0; }
 
 /* ---- pictures: the author's choice, placed by the system */
 .lv-asset-note { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: baseline; font-size: 13px; color: var(--ink-2); background: var(--accent-soft); border-radius: 10px; padding: 6px 10px; }
-.lv-asset-note.warn { background: var(--warn-soft, #fff4e5); }
+.lv-asset-note.warn { background: var(--warn-soft); }
 .lv-lib-head { margin-bottom: 10px; }
 
 /* ---- add material after the first draft */
 .lv-add { display: flex; flex-direction: column; gap: 14px; }
 .lv-add > p { margin: 0; }
-.lv-drop { border: 1.5px dashed var(--line-2, var(--line)); border-radius: 16px; padding: 22px 16px; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; cursor: pointer; background: var(--sunken); color: var(--ink-2); }
+.lv-drop { border: 1.5px dashed var(--line-strong); border-radius: 16px; padding: 22px 16px; display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; cursor: pointer; background: var(--sunken); color: var(--ink-2); }
 .lv-drop:hover, .lv-drop.over { border-color: var(--accent); background: var(--accent-soft); }
 .lv-add-row { display: flex; align-items: center; gap: 8px; color: var(--ink-3); }
 .lv-add-row.top { align-items: flex-start; }
@@ -403,10 +403,10 @@ select.lv-in { width: auto; height: 38px; padding-block: 0; }
 .lv-impact-list label { display: flex; align-items: center; gap: 10px; cursor: pointer; }
 .lv-impact-sub { list-style: none; margin: 6px 0 0 28px; padding: 0; font-size: 13px; display: flex; flex-direction: column; gap: 3px; }
 .lv-impact-sub li { display: flex; gap: 6px; align-items: flex-start; }
-.lv-impact-sub.warn { color: var(--warn-ink, #8a5a00); }
-.lv-impact-edit { margin: 6px 0 0 28px; color: var(--warn-ink, #8a5a00); display: flex; gap: 6px; align-items: flex-start; }
+.lv-impact-sub.warn { color: var(--warn); }
+.lv-impact-edit { margin: 6px 0 0 28px; color: var(--warn); display: flex; gap: 6px; align-items: flex-start; }
 .lv-impact-act { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
-.lv-done { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 12px; background: var(--good-soft, #e8f6ee); font-size: 14px; }
+.lv-done { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-radius: 12px; background: var(--good-soft); font-size: 14px; }
 
 /* ---- agent log: per model and per step */
 .linkbtn { background: none; border: 0; padding: 0; color: var(--accent); cursor: pointer; text-decoration: underline; font: inherit; }

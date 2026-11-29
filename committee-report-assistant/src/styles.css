@@ -1,58 +1,58 @@
 /* ==========================================================================
    Committee Report Assistant: design tokens and styles
    Direction: calm, structured, premium. Large serif display type against a
-   precise sans body, one blue accent, generous space, soft depth.
+   precise sans body, one accent colour (VW teal), generous space, soft depth.
    Light theme by choice (projectors, office lighting, print-like slides).
    ========================================================================== */
 :root {
   color-scheme: light;
-  --bg: #F3F5F9;
+  --bg: #F0F1F2;
   --surface: #FFFFFF;
-  --sunken: #EDF0F6;
-  --ink: #0B1B3A;
-  --ink-2: #44526C;
-  --ink-3: #66738B;
-  --line: #E3E8F0;
-  --line-strong: #C9D2E0;
-  --accent: #1B65C4;
-  --accent-ink: #0F4A99;
-  --accent-soft: #E8F0FC;
-  --good: #1B7A50;
-  --good-soft: #E1F3EA;
-  --warn: #8F5200;
-  --warn-soft: #FBF0D9;
-  --crit: #B63A2F;
-  --f-sans: 'Geist', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --f-serif: 'Instrument Serif', 'Iowan Old Style', Georgia, serif;
-  --f-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --sunken: #E5E9EB;
+  --ink: #002733;
+  --ink-2: #33525C;
+  --ink-3: #4D6870;
+  --line: #DFE2E6;
+  --line-strong: #CACDD2;
+  --accent: #008075;
+  --accent-ink: #006058;
+  --accent-soft: #E3F2F0;
+  --good: #0A7A2D;
+  --good-soft: #DBF0DE;
+  --warn: #994F00;
+  --warn-soft: #F9E6CB;
+  --crit: #D01628;
+  --f-sans: 'TheGroupTEXT', sans-serif;
+  --f-serif: 'TheGroupHEAD', sans-serif;
+  --f-mono: monospace;
   /* --- derived tokens (all colour decisions live in this block) --- */
-  --ink-rgb: 11, 27, 58;            /* same colour as --ink, as r,g,b for shadows */
-  --accent-rgb: 27, 101, 196;       /* same colour as --accent, as r,g,b for focus rings and glows */
-  --crit-rgb: 182, 58, 47;          /* same colour as --crit */
-  --accent-line: #BDD3F4;           /* borders on accent-soft surfaces */
-  --accent-line-2: #C9DBF6;
-  --accent-on-dark: #6FA8F5;        /* accent used on the dark (ink) surfaces: logo, slide cover, notes */
-  --on-dark-1: #DDE6F5;             /* text on dark surfaces */
-  --on-dark-2: #8FA6C9;             /* secondary text on dark surfaces */
-  --warn-line: #E6C47E;
-  --warn-line-2: #EBD3A0;
-  --good-line: #B7DEC8;
-  --good-line-2: #BFE0CE;
-  --good-ink: #145C3C;
-  --good-on-dark: #6FD0A3;
-  --crit-soft: #FBEFEE;
-  --crit-ink: #7C2A22;
-  --risk-high: #F4D3CF; --risk-high-ink: #8E2A20;
-  --risk-med: #F6E4BC;  --risk-med-ink: #7A4A00;
-  --risk-low: #D3EADC;  --risk-low-ink: #17623F;
-  --surface-2: #FAFBFD; --surface-3: #F7F9FC; --surface-4: #F2F5FA;
-  --skeleton-1: #E8ECF3; --skeleton-2: #F6F8FB;
-  --present-bg: #05101F;
-  --chart-1: #2a78d6;               /* chart series 1 (supplier A, recommended option) */
-  --chart-2: #eb6834;               /* chart series 2 (supplier B) */
-  --chart-muted: #8592A8;           /* reference lines (market index) */
-  --chart-neutral: #B7C3D7;         /* non-highlighted bars */
-  --avatar-1: #1B65C4; --avatar-2: #0F7B5F; --avatar-3: #9A5B13;
+  --ink-rgb: 0, 39, 51;            /* same colour as --ink, as r,g,b for shadows */
+  --accent-rgb: 0, 128, 117;       /* same colour as --accent, as r,g,b for focus rings and glows */
+  --crit-rgb: 208, 22, 40;          /* same colour as --crit */
+  --accent-line: #B3DAD6;           /* borders on accent-soft surfaces */
+  --accent-line-2: #C4E2DF;
+  --accent-on-dark: #6FDBCF;        /* accent used on the dark (ink) surfaces: logo, slide cover, notes */
+  --on-dark-1: #E5E9EB;             /* text on dark surfaces */
+  --on-dark-2: #99A9AD;             /* secondary text on dark surfaces */
+  --warn-line: #FBCD87;
+  --warn-line-2: #FADAA9;
+  --good-line: #B4E4BA;
+  --good-line-2: #C5E8CA;
+  --good-ink: #005820;
+  --good-on-dark: #6AC87A;
+  --crit-soft: #FFDBDB;
+  --crit-ink: #970001;
+  --risk-high: #FFBDBD; --risk-high-ink: #970001;
+  --risk-med: #F9E6CB;  --risk-med-ink: #994F00;
+  --risk-low: #DBF0DE;  --risk-low-ink: #005820;
+  --surface-2: #F8F9F9; --surface-3: #F6F7F8; --surface-4: #F0F1F2;
+  --skeleton-1: #E5E9EB; --skeleton-2: #F0F1F2;
+  --present-bg: #00141F;
+  --chart-1: #008075;               /* chart series 1 (supplier A, recommended option) */
+  --chart-2: #CD7F0A;               /* chart series 2 (supplier B) */
+  --chart-muted: #7A8084;           /* reference lines (market index) */
+  --chart-neutral: #CACDD2;         /* non-highlighted bars */
+  --avatar-1: #008075; --avatar-2: #255F82; --avatar-3: #864900;
   --r: 18px;
   --shadow-1: 0 1px 2px rgba(var(--ink-rgb), .05), 0 4px 16px rgba(var(--ink-rgb), .04);
   --shadow-2: 0 2px 6px rgba(var(--ink-rgb), .06), 0 18px 48px rgba(var(--ink-rgb), .12);
@@ -332,7 +332,7 @@ h3 { font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
 .rs-live { display: inline-flex; align-items: center; gap: 8px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .rs-live i { width: 8px; height: 8px; border-radius: 50%; background: var(--good); animation: rs-pulse 1.8s ease-in-out infinite; }
 .rs-live.slow i { background: var(--warn); }
-@keyframes rs-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgba(46, 160, 98, .45); } 50% { box-shadow: 0 0 0 6px rgba(46, 160, 98, 0); } }
+@keyframes rs-pulse { 0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--good) 45%, transparent); } 50% { box-shadow: 0 0 0 6px color-mix(in srgb, var(--good) 0%, transparent); } }
 .run-hint { display: flex; align-items: center; justify-content: center; gap: 8px; margin: -12px auto 24px; max-width: 760px; font-size: 14px; color: var(--ink-2); text-align: center; }
 .run-hint.warn { color: var(--warn); }
 .rs-time { margin-left: auto; padding-left: 10px; font-size: 12px; color: var(--ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -697,7 +697,7 @@ textarea.notes { height: auto; padding: 10px 14px; line-height: 1.5; resize: ver
 .msg.user { align-self: flex-end; background: var(--ink); color: #fff; border-bottom-right-radius: 5px; }
 .msg.user small { display: block; margin-top: 2px; font-size: 11.5px; opacity: .65; }
 .msg.ai { align-self: flex-start; background: #fff; border: 1px solid var(--line); border-bottom-left-radius: 5px; display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
-.msg.ai.warn { background: var(--warn-soft, #FBF1DC); border-color: transparent; }
+.msg.ai.warn { background: var(--warn-soft); border-color: transparent; }
 .msg .note { font-size: 12.5px; color: var(--ink-3); }
 .ask-restore { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 0 12px; font-size: 12.5px; color: var(--ink-2); }
 .ask-box { border: 1.5px solid var(--line-strong); border-radius: 16px; background: #fff; padding: 12px 10px 8px 14px; transition: border-color .15s, box-shadow .15s; }
