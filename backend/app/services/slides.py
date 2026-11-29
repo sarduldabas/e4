@@ -326,12 +326,13 @@ def _editor_payload(s, r: Report, led: Ledger, instruction: str, spec: dict, key
     approved = current_claims(s, r.id, ver, None if (all_claims or key.startswith("_")) else key, ("approved",))
     d = draft_of(s, r.id, key, ver) if not key.startswith("_") else None
     charts = d.charts if d else []
-    assets = assets_svc.slide_assets(s, r.id, key) if not key.startswith("_") else []
+    assets = assets_svc.offered_assets(s, r.id, key if not key.startswith("_") else "")
     titles = [y.title for y in ordered(s, r.id, ver) if y.id != sid][:30]
     return {"lang": lang, "topic": r.topic or r.title, "slide": spec, "instruction": instruction.strip()[:2000], "position": position,
             "claims": [{"id": c.id, "text": c.text, "kind": c.kind} for c in approved[:150]],
             "numbers": section_numbers(approved, led.ev, led.calcs, lang, limit=80 if all_claims else 40),
-            "charts": charts, "assets": [{"id": a.id, "kind": a.kind, "caption": a.caption, "table": a.table} for a in assets], "other_titles": titles}
+            "charts": charts, "assets": [{"id": a.id, "kind": a.kind, "caption": a.caption, "table": a.table, "description": (a.description or "")[:300], "role": a.role or "", "origin": a.origin or "",
+                                                                 "source": a.locator or ""} for a in assets], "other_titles": titles}
 
 
 def _checked(led: Ledger, out_slide: dict, kind: str, lang: str, allowed: list[float], before: dict | None = None) -> tuple[dict, list[str], list[str]]:

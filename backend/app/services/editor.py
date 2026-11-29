@@ -12,7 +12,7 @@ import copy
 from concurrent.futures import ThreadPoolExecutor
 
 from ..core.slides import clean_slide_style, clean_style, merge_style, normalise
-from ..models import Slide
+from ..models import Event, Slide
 from . import feedback
 from . import slides as svc
 from .ctx import Context, StateError, get_report, log_event, outline, require_state
@@ -88,6 +88,59 @@ def _plan(ctx: Context, rid: str, payload: dict) -> dict:
         return ctx.runner.run_env("edit-planner", payload, report_id=rid)["output"]
 
 
+# ---------------------------------------------------------------------------------------------- what was asked before (the conversation)
+RECENT_REQUESTS = 5
+
+
+def _clip(v, n: int = 300) -> str:
+    return " ".join(str(v or "").split())[:n]
+
+
+def _target_of(scope: str, op: dict, allowed: list[str], pos: dict[str, int], titles: dict[str, str], section: str = "") -> str:
+    ids = [i for i in (op.get("slide_ids") or ([op["slide_id"]] if op.get("slide_id") else [])) if i in pos]
+    if ids:
+        return ", ".join(f"slide {pos[i]} “{_clip(titles.get(i, ''), 50)}”" for i in ids[:6]) + (" …" if len(ids) > 6 else "")
+    if op.get("op") == "set_style" and scope == "deck":
+        return "the whole deck"
+    if op.get("op") == "set_style" and scope == "section":
+        return f"the slides of the section “{section}”"
+    return ", ".join(f"slide {pos[i]} “{_clip(titles.get(i, ''), 50)}”" for i in allowed[:6] if i in pos)
+
+
+def _did(op: dict, scope: str, allowed: list[str], pos: dict[str, int], titles: dict[str, str]) -> dict:
+    """One operation of a plan, short, for the next request to see: what kind, on what, how."""
+    out = {"op": op["op"], "on": _target_of(scope, op, allowed, pos, titles)}
+    if op["op"] in ("edit_slides", "add_slide", "rerun") and op.get("instruction"):
+        out["instruction"] = _clip(op["instruction"])
+    if op["op"] == "set_style":
+        out["style"] = clean_style(op.get("style") or {})
+    if op["op"] == "move_slide":
+        out["to_index"] = op.get("to_index")
+    return out
+
+
+def _recent(s, rid: str) -> list[dict]:
+    """The reviewer's last requests on this deck, oldest first, with what was done and whether it was taken back, so that "make it shorter" after "make the headline red" is understood."""
+    evs = s.query(Event).filter(Event.report_id == rid, Event.kind.in_(["ask_ai_done", "ask_ai_clarify", "ask_ai_undone"])).order_by(Event.created_at.desc(), Event.id.desc()).limit(40).all()
+    out: list[dict] = []
+    undo = 0  # an undo takes back the newest change that is not taken back yet
+    for e in evs:  # newest first
+        p = e.payload or {}
+        if e.kind == "ask_ai_undone":
+            undo += 1
+        elif e.kind == "ask_ai_clarify":
+            out.append({"request": p.get("text", ""), "scope": p.get("scope", ""), "target": p.get("target", ""), "did": [], "result": "The assistant asked: " + _clip(p.get("question", "")), "undone": False})
+        elif p.get("changed") is False:
+            out.append({"request": p.get("text", ""), "scope": p.get("scope", ""), "target": p.get("target", ""), "did": p.get("ops", []), "result": "Nothing was changed. " + _clip(p.get("needs", ""), 200), "undone": False})
+        else:
+            gone = undo > 0
+            undo = max(0, undo - 1)
+            out.append({"request": p.get("text", ""), "scope": p.get("scope", ""), "target": p.get("target", ""), "did": p.get("ops", []), "result": _clip(p.get("summary", ""), 300), "undone": gone})
+        if len(out) >= RECENT_REQUESTS:
+            break
+    return list(reversed(out))
+
+
 # ---------------------------------------------------------------------------------------------- entry point
 def ask(ctx: Context, rid: str, text: str, scope: str, slide_id: str | None = None, section_key: str | None = None) -> dict:
     text = (text or "").strip()
@@ -108,6 +161,9 @@ def ask(ctx: Context, rid: str, text: str, scope: str, slide_id: str | None = No
             raise StateError("this slide does not exist any more")
         allowed = _scope_ids(rows, scope, slide_id, section_key)
         payload, titles = _planner_input(s, r, rows, text, scope, slide_id, section_key, allowed)
+        payload["recent"] = _recent(s, rid)  # before this request is logged: the conversation so far
+        pos_now = {x.id: i + 1 for i, x in enumerate(rows)}
+        where = _target_of(scope, {}, allowed, pos_now, {x.id: x.title for x in rows}, titles.get(section_key or "", ""))
         log_event(s, rid, "ask_ai", scope=scope, slide=slide_id, section=section_key, text=text[:300])
     if ctx.jobs.active(rid):
         raise Busy("another step is still running for this report")
@@ -118,14 +174,17 @@ def ask(ctx: Context, rid: str, text: str, scope: str, slide_id: str | None = No
                 "detail": f"{e.__class__.__name__}: {e}"[:300], "notes": []}
     ops = [o for o in plan.get("ops", []) if o.get("op")]
     if not ops:
-        return {"mode": "none", "clarification": plan.get("clarification") or _t(lang, "Was genau soll geändert werden?", "What exactly should be changed?"), "notes": plan.get("notes", [])}
+        question = plan.get("clarification") or _t(lang, "Was genau soll geändert werden?", "What exactly should be changed?")
+        with ctx.db.session() as s:
+            log_event(s, rid, "ask_ai_clarify", text=text[:300], scope=scope, target=where, question=question[:300])  # the answer to the question is a follow-up
+        return {"mode": "none", "clarification": question, "notes": plan.get("notes", [])}
     units = sum(len(o.get("slide_ids") or []) for o in ops if o["op"] == "edit_slides") + sum(1 for o in ops if o["op"] == "add_slide")
     reruns = [o for o in ops if o["op"] == "rerun"]
     if reruns or units > 1:
         label = [titles.get(o.get("section_key") or "", o.get("section_key") or "") for o in reruns] or [x["title"] for x in payload["slides"] if x["id"] in allowed][:6]
-        job = ctx.jobs.submit(rid, "ask", lambda prog: prog.set_result(execute(ctx, rid, text, scope, allowed, ops, plan.get("notes", []), prog)))
+        job = ctx.jobs.submit(rid, "ask", lambda prog: prog.set_result(execute(ctx, rid, text, scope, allowed, ops, plan.get("notes", []), prog, where)))
         return {"mode": "job", "job_id": job, "sections": [x for x in label if x], "rewrites": bool(reruns), "notes": plan.get("notes", [])}
-    return execute(ctx, rid, text, scope, allowed, ops, plan.get("notes", []), None)
+    return execute(ctx, rid, text, scope, allowed, ops, plan.get("notes", []), None, where)
 
 
 # ---------------------------------------------------------------------------------------------- doing it
@@ -213,7 +272,7 @@ def _compute_unit(ctx: Context, rid: str, unit: dict) -> dict:
         return {**unit, "error": f"{e.__class__.__name__}: {e}"[:300]}
 
 
-def execute(ctx: Context, rid: str, text: str, scope: str, allowed: list[str], ops: list[dict], notes: list[str], prog: Progress | None) -> dict:
+def execute(ctx: Context, rid: str, text: str, scope: str, allowed: list[str], ops: list[dict], notes: list[str], prog: Progress | None, where: str = "") -> dict:
     """Carries out the operations of a plan and returns the answer (mode "done"). The deck is saved first so that everything can be undone together."""
     def step(msg: str, done: int | None = None, total: int | None = None) -> None:
         if prog:
@@ -223,7 +282,10 @@ def execute(ctx: Context, rid: str, text: str, scope: str, allowed: list[str], o
         r = get_report(s, rid)
         lang = r.lang
         ver = r.version_no
-        titles = {x.id: x.title for x in svc.ordered(s, rid, ver)}
+        before = svc.ordered(s, rid, ver)
+        titles = {x.id: x.title for x in before}
+        pos0 = {x.id: i + 1 for i, x in enumerate(before)}  # the numbers of the slides as the reviewer saw them when asking
+    brief_ops = [_did(o, scope, allowed, pos0, titles) for o in ops]
     rerun_ops = [o for o in ops if o["op"] == "rerun" and o.get("section_key")]
     snap = feedback.snapshot(ctx, rid, [o["section_key"] for o in rerun_ops], text[:120], slides=True)
     changed: list[dict] = []
@@ -322,6 +384,7 @@ def execute(ctx: Context, rid: str, text: str, scope: str, allowed: list[str], o
     if not touched:
         feedback.drop_snapshot(ctx, snap)
     with ctx.db.session() as s:
-        log_event(s, rid, "ask_ai_done", changed=touched, slides=len(changed), text=text[:200])
+        log_event(s, rid, "ask_ai_done", changed=touched, slides=len(changed), text=text[:300], scope=scope, target=where, ops=brief_ops,
+                  summary=(" ".join(done_text) if touched else "")[:600], needs=" ".join(needs)[:300])
     return {"mode": "done", "changed": touched, "summary": " ".join(done_text) if touched else "", "slides": changed, "needs": needs, "warnings": warnings, "notes": notes,
             "undo": touched}

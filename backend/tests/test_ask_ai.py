@@ -178,3 +178,35 @@ def test_table_look_and_a_slides_main_colour_are_carried_out_on_that_slide_and_s
     d = deck(c, base)
     assert d["style"]["table"] == {"look": "plain"} and d["theme"]["table"] == {"look": "plain"}
     assert "table" not in (next(s for s in d["slides"] if s["id"] == s1["id"])["spec"].get("style") or {})
+
+
+def test_a_follow_up_request_sees_what_was_asked_and_done_before(case):
+    """"Make the headline red", then "make it a little shorter": the planner of the second request is told what the first was about (and what was taken back), so it can say "the headline"."""
+    c, rid, base = case
+    research(c, base)
+    ctx = c.app.state.ctx
+    s1 = content_slides(deck(c, base))[0]
+    seen: list[list[dict]] = []
+
+    def plan(payload):
+        seen.append(payload["recent"])
+        if len(seen) == 1:
+            return {"ops": [{"op": "set_style", "style": {"colors": {"title": "red"}}}], "notes": []}
+        if len(seen) == 2:
+            return {"ops": [], "clarification": "Which part should be shorter?", "notes": []}
+        return {"ops": [{"op": "set_style", "style": {"colors": {"title": "blue"}}}], "notes": []}
+
+    Script(ctx, plan)
+    ask = lambda text: c.post(f"{base}/deck/ask", json={"text": text, "scope": "slide", "slide_id": s1["id"]}).json()  # noqa: E731
+    assert ask("make the headline red")["mode"] == "done"
+    assert seen[0] == []  # nothing before
+    assert ask("make it a little shorter")["mode"] == "none"
+    first = seen[1][0]  # the second request is told about the first
+    assert first["request"] == "make the headline red" and first["scope"] == "slide" and not first["undone"]
+    assert first["target"].startswith("slide ") and s1["title"][:20] in first["target"]
+    assert first["did"][0]["op"] == "set_style" and first["did"][0]["style"]["colors"]["title"].startswith("#") and first["result"]
+    assert c.post(f"{base}/deck/ask/undo").status_code == 200
+    assert ask("blue instead")["mode"] == "done"
+    third = seen[2]  # the third sees all of it: the change, the question that was asked, and that the change was taken back
+    assert [r["request"] for r in third] == ["make the headline red", "make it a little shorter"]
+    assert third[0]["undone"] is True and "Which part" in third[1]["result"]

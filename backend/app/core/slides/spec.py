@@ -57,7 +57,7 @@ def _block(raw: dict, slot: str, lim: dict, box: dict, warnings: list[str]) -> d
         for it in raw_items[:cap]:
             text = _s(it.get("text"), lim["bullet_chars"])
             if text:
-                items.append({"text": text, "claim_ids": _ids(it.get("claim_ids")), "level": 1 if it.get("level") == 1 else 0, **({"heading": True} if it.get("heading") else {})})
+                items.append({"text": text, "claim_ids": _ids(it.get("claim_ids")), "level": 1 if it.get("level") == 1 else 0, **({"heading": True} if it.get("heading") else {}), **({"emphasis": True} if it.get("emphasis") is True else {})})
         if not items:
             return None
         size, ok = fit.bullets_size([i["text"] for i in items], box["w"], box["h"])

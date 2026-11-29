@@ -346,7 +346,10 @@ class Deck:
                 r.font.bold = True
                 continue
             p.level = min(int(it.get("level") or 0), 1)
-            p.add_run().text = it["text"]
+            run = p.add_run()
+            run.text = it["text"]
+            if it.get("emphasis"):  # the reviewer asked to emphasise this point: bold (the template's own colours stay)
+                run.font.bold = True
         pt = self._body_pt(ph)
         px = pt / (0.75 * cv.sy / 9525)
         w, h = (ph.width or 0) / cv.sx, (ph.height or 0) / cv.sy
@@ -487,7 +490,7 @@ class Deck:
             _bullet(p, it["level"], sz, cv)
             p.space_after = cv.pt(b["size"] * 0.5)
             p.line_spacing = 1.0
-            _run(p, it["text"], size=sz, color=c["text"], font=self.font_b, cv=cv)
+            _run(p, it["text"], size=sz, color=c["primary"] if it.get("emphasis") else c["text"], bold=bool(it.get("emphasis")), font=self.font_b, cv=cv)
 
     def _kpis(self, sl, b, box, raw):
         cv, c = self.cv, self.c

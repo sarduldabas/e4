@@ -237,6 +237,16 @@ def slide_assets(s, rid: str, section_key: str) -> list[Asset]:
     return out
 
 
+def offered_assets(s, rid: str, section_key: str, limit: int = 24) -> list[Asset]:
+    """What a reviewer can ask for on a slide: the chosen assets of its section first, then every other picture of the material (a reviewer who says "put the picture from the
+    cost workbook here" must not be told it does not exist because it was chosen for another section). Pictures the author skipped, logos, decorations and scans stay out."""
+    mine = slide_assets(s, rid, section_key)
+    have = {a.id for a in mine}
+    more = [a for a in s.query(Asset).filter_by(report_id=rid, kind="image").order_by(Asset.score.desc()).all()
+            if a.id not in have and a.key and a.user_choice != "skip" and (a.role or "") not in ("logo", "decorative", "scan")]
+    return (mine + more)[:limit]
+
+
 # --------------------------------------------------------------------------- charts of the previous report
 _BASIS_SLIDE = re.compile(r"(?:vorbericht|previous report)[^;+]*?(?:folie|slide)\s*(\d+)", re.I)
 

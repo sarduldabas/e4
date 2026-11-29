@@ -93,6 +93,13 @@ WHAT YOU CAN DO
   slide: {combos_help()}. If the content does not fit one slide, or the reviewer asks to split it, put the first part in "slide" and the rest in
   "extra_slides" (at most 2).
 - Highlight a bar or table row, change the chart type, rename series, add a caption.
+- Emphasise a point ("make the second point stand out", "highlight the risk"): set "emphasis": true on that bullet only (it is shown bold); you may also move it to the
+  top or sharpen its wording if the reviewer asks for that. Take an earlier emphasis away when asked ("no bold", "remove the emphasis").
+- Pictures: "assets" lists the pictures of the material (id, description, source). To add one, use a layout with an image slot (image-text, text-image, image-wide,
+  image-narrow, image-full, image-callout) and a block {{"slot": "image", "type": "image", "asset_id": ..., "caption": ...}}; pick the one the reviewer describes
+  (by what it shows, by its source file, or by "the diagram / the photo"). To change its size: a larger picture = a layout that gives it more room (image-full >
+  image-wide > image-text), a smaller one = the reverse, "cut away the margins / show only the left half" = "crop" ({{"x","y","w","h"}} as fractions). To remove a
+  picture, leave the image block out and choose a layout without an image slot. Use only ids from "assets"; if the one asked for is not there, say so in "needs".
 
 WHAT YOU MUST NOT DO
 - Facts and figures come only from "claims", "numbers", "charts", the current slide and the reviewer's own words. Text and numbers the reviewer writes in the

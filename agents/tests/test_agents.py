@@ -863,3 +863,11 @@ def test_edit_planner_passes_a_table_style_on_as_a_look_change():
     answer = {"ops": [{"op": "set_style", "style": {"table": {"look": "grid", "header_color": "teal"}}}], "notes": []}
     out = AgentRunner(Scripted(answer)).run(EditPlanner(), _plan_input("gib mir einen anderen Tabellenstil", scope="slide")).output
     assert [o.op for o in out.ops] == ["set_style"] and out.ops[0].style.table == {"look": "grid", "header_color": "teal"}
+
+
+def test_edit_planner_is_given_the_earlier_requests():
+    from app.agents.edit_planner import EditPlanner
+    recent = [{"request": "make the headline red", "scope": "slide", "target": "slide 4 “Kosten”", "did": [{"op": "set_style", "on": "slide 4", "style": {"colors": {"title": "#C0392B"}}}], "result": "Changed the look of 1 slide(s).", "undone": False}]
+    inp = _plan_input("make it a little shorter", scope="slide").model_copy(update={"recent": recent})
+    msg = EditPlanner().user_message(inp)
+    assert "make the headline red" in msg and '"recent"' in msg and "CONTEXT" in EditPlanner.system

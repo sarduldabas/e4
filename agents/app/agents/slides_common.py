@@ -42,7 +42,8 @@ BLOCK_HELP = """Blocks (each has "slot" and "type"; the slot decides the type):
   "value" is the number as written in the sources or calculations (same value, same decimals), in German notation for "de".
 - slot "chart", type "chart": "chart": {"type": "column"|"bar"|"line"|"donut"|"stacked", "title": "what, unit, period", "unit": "Mio. €", "labels": [...], "series": [{"name": "...", "values": [numbers]}], "highlight": index or null}, "claim_ids": [...], "calc_ids": [...].
   Use only the charts offered in the request (same labels and values; you may change type, title and highlight).
-- slot "bullets" / "bullets2", type "bullets": "items": [{"text": "...", "claim_ids": [...]}] (at most 6, each at most 22 words, one idea).
+- slot "bullets" / "bullets2", type "bullets": "items": [{"text": "...", "claim_ids": [...]}] (at most 6, each at most 22 words, one idea). An item can carry
+  "emphasis": true (shown bold; use it only when the reviewer asks to emphasise or highlight a point, then for that point only).
 - slot "table", type "table": "header": [...], "rows": [[...]], "highlight_row": index or null, "claim_ids": [...], "calc_ids": [...]. Cells hold values from the request only.
 - slot "callout", type "callout": "title": "short label", "text": "one or two sentences", "tone": "decision"|"info"|"warn"|"good", "claim_ids": [...].
 - slot "image", type "image": "asset_id": id of an offered image, "caption": "...", optional "crop": {"x","y","w","h"} as fractions of the picture."""

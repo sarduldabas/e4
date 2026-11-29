@@ -63,6 +63,7 @@ class EditPlanInput(BaseModel):
     sections: list[tuple[str, str]] = Field(default_factory=list)  # (key, title)
     allowed_slide_ids: list[str] = Field(default_factory=list)  # the slides the scope allows to change
     style: dict = Field(default_factory=dict)  # the deck style now
+    recent: list[dict] = Field(default_factory=list)  # the reviewer's last requests on this deck, oldest first: request, scope, target, did (the operations), result, undone
 
 
 class EditPlanOutput(BaseModel):
@@ -110,6 +111,14 @@ OPERATIONS
   "section_key": which section; "rerun_from": "collection" (new sources needed), "analysis" (facts or figures change), "slides" (only the slide wording).
   Only for requests that need new facts; wording, charts and tables of what is already there are "edit_slides".
 - The look of a table (style, stripes, borders, header colour) is "set_style" with "table", NOT "edit_slides" and never "not possible".
+
+CONTEXT: "recent" holds the reviewer's last requests on this deck, oldest first ("request", "scope", "target" = what it concerned, "did" = the operations that were carried
+out, "result", "undone": true if the reviewer took it back). The reviewer talks to you like to a colleague, so a short follow-up refers to what the previous request
+was about: "make it a little shorter" after "make the headline red" means the HEADLINE; "also on the next slide", "the same here", "and bold", "bigger", "that one too",
+"undo that", "no, the other colour" continue the previous request (same kind of change, same element) on the slide that is selected now, or the one named. A request
+that names its own element or slide ("shorten the third bullet") does not depend on the earlier one. When the follow-up is about an element, say in "instruction"
+which element ("shorten the headline of this slide to about 8 words, change nothing else"); the slide editor sees only your "instruction", never "recent". A request that
+was "undone" is not to be repeated unless asked again. If the instruction depends on the previous request and "recent" does not tell what it was, ask ONE short question.
 
 RULES
 - Do the whole instruction: split a compound request into several ops. Use as few ops as possible.

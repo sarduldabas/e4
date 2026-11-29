@@ -296,3 +296,12 @@ def test_table_looks_in_the_file():
     assert str(minimal.cell(0, 0).fill.fore_color.rgb) == "FFFFFF" and "C81478" in minimal.cell(0, 0)._tc.xml
     green = table_of({"primary_color": "#1E8E5A"})
     assert str(green.cell(0, 0).fill.fore_color.rgb) == "1E8E5A"
+
+
+def test_an_emphasised_point_is_bold_in_the_file():
+    spec = normalise({"layout": "bullets", "title": "Risiken", "blocks": [{"slot": "bullets", "type": "bullets", "items": [
+        {"text": "Erster Punkt", "claim_ids": []}, {"text": "Wichtiger Punkt", "claim_ids": [], "emphasis": True}, {"text": "Dritter Punkt", "claim_ids": [], "emphasis": "yes"}]}]}, "de")[0]
+    assert [bool(i.get("emphasis")) for i in spec["blocks"][0]["items"]] == [False, True, False]  # only a real true counts
+    prs = Presentation(io.BytesIO(build_pptx([normalise({"kind": "title", "title": "T"}, "de")[0], spec], lang="de")))
+    bold = {r.text: bool(r.font.bold) for sh in prs.slides[1].shapes if sh.has_text_frame for p in sh.text_frame.paragraphs for r in p.runs if "Punkt" in r.text}
+    assert bold == {"Erster Punkt": False, "Wichtiger Punkt": True, "Dritter Punkt": False}

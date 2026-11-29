@@ -177,7 +177,7 @@ function Bullets({ b, box, th, edit, bullet = '•', pad = 14 * 0.6 }) {
       {b.items.map((it, i) => {
         const sz = b.size - (it.level ? 2 : 0); const ind = b.size * 1.1;
         return (
-          <div key={i} className="sc-li" style={{ fontSize: sz, lineHeight: 1.2, marginBottom: b.size * 0.5, paddingLeft: it.heading ? 0 : ind * (1 + it.level), textIndent: it.heading ? 0 : -ind, fontWeight: it.heading ? 700 : undefined, position: 'relative' }}>
+          <div key={i} className="sc-li" style={{ fontSize: sz, lineHeight: 1.2, marginBottom: b.size * 0.5, paddingLeft: it.heading ? 0 : ind * (1 + it.level), textIndent: it.heading ? 0 : -ind, fontWeight: it.heading || it.emphasis ? 700 : undefined, color: it.emphasis ? th.colors.primary : undefined, position: 'relative' }}>
             {it.heading ? null : <span style={{ display: 'inline-block', width: ind, textIndent: 0 }}>{it.level ? '–' : bullet}</span>}
             <Ed tag="span" editable={!!edit} multiline value={it.text} onCommit={(v) => set(v ? b.items.map((x, j) => (j === i ? { ...x, text: v } : x)) : b.items.filter((_, j) => j !== i))} />
             {edit && <button className="sc-x" title="×" onClick={() => set(b.items.filter((_, j) => j !== i))}><X size={13} /></button>}
