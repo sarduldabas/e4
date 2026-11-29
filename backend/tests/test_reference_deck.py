@@ -153,3 +153,42 @@ def test_scrub_leaves_no_empty_hole_and_source_tables_are_allowed():
     assert removed and kept["layout"] != "table-text" and [b["type"] for b in kept["blocks"]] == ["bullets"]
     kept, removed = scrub(spec, table_numbers([A()]), "de")  # the source table's own figures are allowed
     assert not removed and kept["layout"] == "table-text"
+
+
+DEFAULT_HEXES = ("002733", "008075", "6FDBCF", "E5E9EB", "E3F4FD", "994F00", "F0F1F2", "DFE2E6", "4D6870", "CD7F0A", "255F82", "0A7A2D", "D01628")
+
+
+def _every_slide_xml(data: bytes) -> str:
+    import zipfile
+    z = zipfile.ZipFile(io.BytesIO(data))
+    return "".join(z.read(n).decode("utf-8", "ignore") for n in z.namelist() if n.startswith(("ppt/slides/slide", "ppt/charts/chart")) and n.endswith(".xml"))
+
+
+def test_a_template_deck_has_only_the_colours_of_the_template():
+    """The template of the test kit is magenta and yellow. Tables, key figures, callouts, highlighted rows and charts must be magenta, yellow or tints of them: not a single colour of the VW default design."""
+    from make_test_kit import make_template  # noqa: E402
+    tpl = make_template()
+    th = theme_of(tpl)
+    assert th["colors"]["primary"] == "#C81478" and th["colors"]["accent"] == "#FFC800"  # what the template's own shapes show, not the unedited theme list
+    assert all(c.lstrip("#").upper() not in DEFAULT_HEXES for c in list(th["colors"].values()) + th["palette"])
+    specs = _specs()[:1] + [normalise({"layout": "table-callout", "title": "Option B ist am günstigsten", "blocks": [
+        {"slot": "table", "type": "table", "header": ["Option", "Kosten"], "rows": [["A", "14,2"], ["B", "9,8"], ["C", "11,5"]], "highlight_row": 1, "claim_ids": ["c1"]},
+        {"slot": "callout", "type": "callout", "title": "Hinweis", "text": "Nur ein Hinweis", "tone": "warn", "claim_ids": ["c1"]}]}, "de")[0],
+        normalise({"layout": "kpi-chart", "title": "Bedarf wächst", "blocks": [
+            {"slot": "kpis", "type": "kpis", "items": [{"value": "15,9", "unit": "MWh", "label": "Bedarf 2030", "claim_ids": ["c1"]}]},
+            {"slot": "chart", "type": "chart", "chart": {"type": "column", "title": "Kosten", "unit": "Mio. EUR", "labels": ["A", "B", "C"], "series": [{"name": "Kosten", "values": [14.2, 9.8, 11.5]}], "highlight": 1}, "claim_ids": ["c1"]},
+            {"slot": "bullets", "type": "bullets", "items": [{"text": "Text", "claim_ids": ["c1"]}]}]}, "de")[0]]
+    xml = _every_slide_xml(build_pptx(specs, template=tpl)).upper()
+    assert not [h for h in DEFAULT_HEXES if f'VAL="{h}"' in xml]
+
+
+def test_key_figures_stay_short_and_titles_share_one_size():
+    from app.core.slides.spec import _kpi_value
+    assert _kpi_value("at least 60", "150 kW charging points", "Target at Ladepark Nord") == ("≥ 60", "", "150 kW charging points: Target at Ladepark Nord")
+    assert _kpi_value("15,9", "MWh pro Tag", "Bedarf 2030")[:2] == ("15,9", "MWh pro Tag")
+    long = "Die Gesamtkosten der günstigsten Variante liegen bei 9,8 Mio. EUR und damit klar unter den beiden anderen Optionen im Vergleich"
+    specs = _specs()[:1] + [normalise({"layout": "bullets", "title": long, "blocks": [{"slot": "bullets", "type": "bullets", "items": [{"text": "x", "claim_ids": []}]}]}, "de")[0],
+                            normalise({"layout": "bullets", "title": "Beschluss", "blocks": [{"slot": "bullets", "type": "bullets", "items": [{"text": "y", "claim_ids": []}]}]}, "de")[0]]
+    out = Presentation(io.BytesIO(build_pptx(specs, template=make_branded_deck())))
+    sizes = {r.font.size for s in list(out.slides)[1:] for r in s.shapes.title.text_frame.paragraphs[0].runs if r.font.size}
+    assert len(sizes) <= 1

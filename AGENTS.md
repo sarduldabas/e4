@@ -26,6 +26,11 @@ The author's picture choice goes through `backend/app/services/pictures.py` (`sy
 ## Template, previous report, own design (do not weaken)
 The deck is built INSIDE a reference PowerPoint file, never drawn over it: the uploaded template, else the previous report (`services/slides.py` `reference_deck`), and only without both with the own design (VW colours in `core/slides/theme.json`). `core/slides/reference.py` reads what a layout alone does not carry (cover slide with its pictures and texts, the layout the content slides use, the content area, repeating logos / bands / footer / slide number); `render_pptx.py` keeps them and replaces only titles and content. Pictures of the cover and pictures that repeat on three or more slides are the look of the deck, not material (`core/ingest/office.py` `_template_art`). Nothing about the executive slides is fixed: the `storyline-architect` chooses the layout of the summary and decision slide, may leave them out, and with a template / previous report adds them only if the reference has such a slide. Charts of the previous report are handed to their section (`services/assets.py` `reference_charts`) and come back labelled "Stand Vorbericht". Tests: `backend/tests/test_reference_deck.py`, `agents/tests/test_agents.py`.
 
+- **Colours come from what the template shows.** `theme._visible_colors` reads the fills of the shapes on the master, on the layouts the slides use and on the slides (by area) and of the chart series;
+  those win over the theme list, which many templates never edit. Neutrals (soft, line, muted, highlight) are tints of the template's own background, text and accent, and the text colour on a filled
+  area is chosen by contrast. No colour of the default VW theme may appear in a template or previous-report deck (`test_a_template_deck_has_only_the_colours_of_the_template`). Never hard-code a colour in `render_pptx.py`.
+- One title size for all content slides of a deck (`Deck.unify_titles`); body text sizes are capped (bullets and callouts 22 px, tables 18 px) so slides look alike.
+
 ## Rules
 - Never commit secrets. `agents/.env` holds the Foundry settings and is git-ignored. Do not print keys or tokens.
 - Do not invent endpoints, deployment names, tenant ids or URLs; ask the user.

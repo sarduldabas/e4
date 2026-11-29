@@ -67,9 +67,9 @@ def _block(raw: dict, slot: str, lim: dict, box: dict, warnings: list[str]) -> d
     if t == "kpis":
         ks = []
         for k in (raw.get("items") or [])[: lim["kpis"]]:
-            value, label = _s(k.get("value"), 14), _s(k.get("label"), 60)
+            value, unit, label = _kpi_value(_s(k.get("value"), 40), _s(k.get("unit"), 80), _s(k.get("label"), 120))
             if value and label:
-                ks.append({"value": value, "unit": _s(k.get("unit"), 12), "label": label, "delta": _s(k.get("delta"), 18) or None,
+                ks.append({"value": value, "unit": unit, "label": label, "delta": _s(k.get("delta"), 18) or None,
                            "tone": k.get("tone") if k.get("tone") in ("up", "down", "neutral") else "neutral", "claim_ids": _ids(k.get("claim_ids")), "calc_ids": _ids(k.get("calc_ids"))})
         if not ks:
             return None
@@ -137,6 +137,30 @@ def clean_crop(c) -> dict | None:
     if w < 0.1 or h < 0.1 or (w > 0.985 and h > 0.985):
         return None
     return {"x": round(x, 4), "y": round(y, 4), "w": round(w, 4), "h": round(h, 4)}
+
+
+_QUALIFIERS = (("at least", "≥"), ("mindestens", "≥"), ("min.", "≥"), ("more than", ">"), ("over", ">"), ("über", ">"), ("mehr als", ">"),
+               ("around", "~"), ("about", "~"), ("approx.", "~"), ("approximately", "~"), ("rund", "~"), ("etwa", "~"), ("ca.", "~"), ("circa", "~"), ("up to", "≤"), ("bis zu", "≤"))
+
+
+def _kpi_value(value: str, unit: str, label: str) -> tuple[str, str, str]:
+    """A key figure is a short number: "at least 60" becomes "≥ 60"; a unit that is really a description ("150 kW charging points") goes in front of the label,
+    so nothing is cut off in the middle of a word."""
+    low = value.lower()
+    for word, sym in _QUALIFIERS:
+        if low.startswith(word + " "):
+            value = f"{sym} {value[len(word) + 1:].strip()}"
+            break
+    if len(value) > 14:
+        m = re.match(r"^(\S{1,8}\s*[\d.,]+\S*)\s+(.+)$", value)  # "~ 60 charging points": figure first, the rest is the unit
+        if m:
+            value, unit = m.group(1), f"{m.group(2)} {unit}".strip()
+        else:
+            value = value[:14]
+    if len(unit) > 12:
+        label = f"{unit}: {label}" if label else unit
+        unit = ""
+    return value, unit, label[:100]
 
 
 def normalise(spec: dict, lang: str = "de") -> tuple[dict, list[str]]:

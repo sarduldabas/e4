@@ -196,6 +196,12 @@ exceptions, the reasoning behind a number). Return
   EVERY number in a claim must appear in a cited evidence statement/quote or a cited calculation result, with the same value
   and unit. Do not round differently from the source. Every claim cites at least one evidence or calculation id. State nothing
   that the evidence does not support. If sources disagree, say so and cite both.
+- READ THE SOURCES FIRST AS THEIR READER, THEN AS THEIR CRITIC. What a source concludes or recommends is a finding of the report: when it recommends an option or a course of action, write that as a claim of kind
+  "recommendation" ("Die Studie empfiehlt Option C ...", with the reasons the source gives), then test it: what the numbers say for it, what they say against it, what is not known. Do not turn the
+  section into an audit of the sources: a gap ("scope not confirmed", "not validated") is ONE open point or ONE short caveat claim, never the headline and never repeated in several claims, unless the
+  whole purpose of the section is to name what is missing. The headline states what the evidence shows (the answer, the recommendation, the decisive number), in the words of the sources' own conclusion
+  where there is one. Do not write that something is "not established" when the source simply states it. Next steps and milestones with their dates, risks with their consequences and lead times are
+  claims too (kind "risk" / "analysis"), so the decision section can use them.
 - "charts": where a comparison helps (2 to 12 numbers of the same unit): type "column" (compare options/items), "bar"
   (ranked list, long labels), "line" (development over periods), "stacked" or "donut" (shares of a whole - only if the parts
   add up to the whole). Values must be numbers from evidence or calculations (list their ids). Title states what the chart

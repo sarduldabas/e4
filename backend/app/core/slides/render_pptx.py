@@ -137,6 +137,7 @@ class Deck:
         self.has_ftr = any(f.kind == "edge" and f.ph == reference.PP_PLACEHOLDER.FOOTER for f in self.ref.furniture)
         self.has_num = any(f.kind == "edge" and f.ph == reference.PP_PLACEHOLDER.SLIDE_NUMBER for f in self.ref.furniture)
         self.n = 0
+        self._titles: list = []  # (title shape, shrunk size or None) of the content slides: one size for all of them in the end
 
     # ------------------------------------------------------------ layouts of the template
     def _layout(self, kind: str):
@@ -215,6 +216,7 @@ class Deck:
             t.text = spec["title"]
             own = (spec.get("style") or {}).get("title_color") or ("title" in self.theme.get("colors_set", []) or "primary" in self.theme.get("colors_set", [])) and title_color(self.theme, spec)
             size = self._title_size(t, spec["title"])
+            self._titles.append((t, size))
             for p in t.text_frame.paragraphs:
                 for r in p.runs:
                     if size:
@@ -235,8 +237,13 @@ class Deck:
             reference.add_furniture(sl, self.ref)
         lay = L["layouts"][spec["layout"]]["slots"]
         cv.fscale = cv.region_scale()
+        self._table_bottom = None
         for b in spec["blocks"]:
             box = cv.slot(lay[b["slot"]])
+            if b["type"] == "bullets" and spec["layout"] == "table-text" and self._table_bottom:
+                top = int(self._table_bottom + 24 * cv.sy)  # the text follows the table; no hole between them when the table is short
+                if top < int(box[1]):
+                    box = (box[0], Emu(top), box[2], Emu(int(box[1]) + int(box[3]) - top))
             getattr(self, "_" + b["type"])(sl, b, box, lay[b["slot"]])
         cv.fscale = 1.0
         self._footer(sl, spec)
@@ -256,6 +263,19 @@ class Deck:
         while size > floor and fit.lines(text, size * 1.04, w) * size * 1.2 > h:
             size *= 0.93
         return None if size >= px else max(size, floor)
+
+    def unify_titles(self) -> None:
+        """Slide titles of one deck have one size: the smallest any of the long action titles needed (a short title next to long ones must not be bigger)."""
+        sizes = [sz for _, sz in self._titles if sz]
+        if not sizes:
+            return
+        size = min(sizes)
+        for t, sz in self._titles:
+            if sz == size:
+                continue
+            for p in t.text_frame.paragraphs:
+                for r in p.runs:
+                    r.font.size = self.cv.pt(size)
 
     @staticmethod
     def _inherited_pt(t) -> float | None:
@@ -397,13 +417,14 @@ class Deck:
             hl = b.get("highlight_row") is not None and data_i == b["highlight_row"]
             lines = max(fit.lines(row[ci], b["size"], b["widths"][ci] - 16) for ci in range(cols))
             tbl.rows[ri].height = Emu(int((lines * b["size"] * fit.LINE_H + 14) * cv.sy))
+            self._table_bottom = int(box[1]) + sum(int(r.height) for r in list(tbl.rows)[: ri + 1])
             for ci in range(cols):
                 cell = tbl.cell(ri, ci)
                 cell.margin_left = cell.margin_right = Emu(int(8 * cv.sx))
                 cell.margin_top = cell.margin_bottom = Emu(int(5 * cv.sy))
                 cell.vertical_anchor = MSO_ANCHOR.MIDDLE
                 cell.fill.solid()
-                cell.fill.fore_color.rgb = _rgb(c["primary"] if is_head else "#E3F4FD" if hl else c["soft"] if data_i % 2 == 1 else c["bg"])
+                cell.fill.fore_color.rgb = _rgb(c["primary"] if is_head else c.get("highlight", "#E3F4FD") if hl else c["soft"] if data_i % 2 == 1 else c["bg"])
                 tf = cell.text_frame
                 tf.word_wrap = True
                 p = tf.paragraphs[0]
@@ -536,4 +557,5 @@ def build_pptx(specs: list[dict], *, template: bytes | None = None, lang: str = 
         for b in spec["blocks"]:
             if b["type"] == "image" and images and b["asset_id"] in images:
                 d.place_image(len(d.prs.slides) - 1, L["layouts"][spec["layout"]]["slots"][b["slot"]], images[b["asset_id"]], b.get("caption", ""), b.get("crop"))
+    d.unify_titles()
     return d.save()

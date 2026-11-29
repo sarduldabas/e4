@@ -110,6 +110,10 @@ For each slide ("storyline.slides" slides; fewer only if the content is thin) re
 - NO FIXED RECIPE: let the content decide the form. Not every section needs key figures, a chart and three bullets. A decision logic can be a table, a sequence a timeline-like table, a
   risk a two-column slide, one decisive figure a single large key figure with two bullets, qualitative findings a plain text slide with a sharp title. Look at "storyline.previous_visuals" and
   at your earlier slides in this section and change the form when the message changes.
+- TITLES AND CAVEATS: the title states what the evidence shows or recommends; it is never a statement that something is "not established", "not confirmed", "remains open" or "unvalidated" unless that
+  gap is the whole message of the slide. A caveat is at most one short bullet or the callout of a slide (and not on every slide of the deck); the rest goes into the notes. Do not contradict what
+  the sources themselves conclude or recommend: show it, then qualify it. Use the report language ("lang") for every word on the slide, including labels and units ("Mio. €" in German, "M€" in English).
+  A key figure is a short number: "≥ 60" with the object in the label, never a sentence in "value" or "unit".
 - "notes": speaker notes in 3-5 sentences: what to say beyond the slide, the caveats and the open points of the section, from the claims only.
 - Every block cites claim_ids/calc_ids that support it. Use all important approved claims across the slides; do not add statements.
 If "instruction" is given, revise "previous_slides" accordingly. If "issues" are given, fix exactly those (a number not found in the ledger must be removed or replaced by one from "numbers").

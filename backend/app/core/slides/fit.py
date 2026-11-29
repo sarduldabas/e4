@@ -14,7 +14,7 @@ def lines(text: str, size: float, width: float) -> int:
     return sum(max(1, math.ceil(len(part) / cpl)) for part in (text.split("\n") or [""]))
 
 
-def bullets_size(items: list[str], w: float, h: float, sizes=(26, 24, 22, 20, 18, 17, 16, 15, 14, 13, 12)) -> tuple[int, bool]:
+def bullets_size(items: list[str], w: float, h: float, sizes=(22, 20, 18, 17, 16, 15, 14, 13, 12)) -> tuple[int, bool]:
     """Largest font size at which all bullets fit the box. Returns (size, fits)."""
     if not items:
         return sizes[0], True
@@ -26,7 +26,7 @@ def bullets_size(items: list[str], w: float, h: float, sizes=(26, 24, 22, 20, 18
     return sizes[-1], False
 
 
-def callout_size(title: str, text: str, w: float, h: float, sizes=(30, 28, 26, 24, 22, 20, 18, 16, 15, 14)) -> tuple[int, bool]:
+def callout_size(title: str, text: str, w: float, h: float, sizes=(22, 20, 18, 16, 15, 14)) -> tuple[int, bool]:
     for fs in sizes:
         inner = w - 2 * (PAD + 8)
         total = (lines(title, fs * 0.7, inner) * fs * 0.7 * LINE_H + 8 if title else 0) + lines(text, fs, inner) * fs * LINE_H + 2 * (PAD + 6)
@@ -55,7 +55,7 @@ def kpi_sizes(n: int, w: float, items: list[tuple[str, str, str]]) -> tuple[int,
     return vs, ls
 
 
-def table_size(header: list[str], rows: list[list[str]], w: float, h: float, sizes=(20, 18, 17, 16, 15, 14, 13, 12, 11, 10)) -> tuple[int, list[float], bool]:
+def table_size(header: list[str], rows: list[list[str]], w: float, h: float, sizes=(18, 17, 16, 15, 14, 13, 12, 11, 10)) -> tuple[int, list[float], bool]:
     """(font size, column widths, fits). The first column gets more room; width is shared by text length."""
     cols = max([len(header)] + [len(r) for r in rows] or [1])
     weight = [1.0] * cols

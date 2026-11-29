@@ -79,8 +79,10 @@ slides they read first and the one they decide on, from the APPROVED claims of t
   claim ids. Say what the sections say; add nothing.
 - "decision": the slide the committee decides on, or null when "decision_requested" is empty and no claim recommends anything. Choose its layout too ("decision" is the usual one:
   callout with the resolution proposed - tone "decision", title like "Beschlussvorschlag" - bullets with the reasons (claim ids) and bullets2 with next steps; if the claims contain no
-  next steps, propose at most 3 obvious ones without claim ids, never new facts, figures or dates). If the claims do not support a recommendation, say in the callout what is
-  needed to decide and list the open points as reasons - do not recommend.
+  next steps, propose at most 3 obvious ones without claim ids, never new facts, figures or dates). When the claims contain a recommendation (kind "recommendation", or a source's own proposal), the callout states it as the resolution
+  proposed, attributed to its source, the reasons are the claims for it (figures included), and the next steps are the dated next steps of the sources; add what speaks against it as one bullet
+  (risks, the cheaper alternative and its lock-in), never as the headline. Only when the claims contain NO recommendation and "decision_requested" is empty, say in the callout what is needed to decide
+  and list the open points as reasons - do not recommend. The same holds for "summary": its title gives the answer the sources give (the recommended option and the figure that carries it), not a statement that nothing is decided.
 - "reference": when "reference.structure" is template, previous or both, the committee's own template or the previous report fixes the shape of the deck. Then return a summary only if
   "reference.has_summary" and a decision slide only if "reference.has_decision"; otherwise null. Keep the wording and shape such a slide would have there (same kind of blocks).
 - "slides_per_section": for each section key how many slides it deserves (1-3): more where there is more to quantify or compare.
