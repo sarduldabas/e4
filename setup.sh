@@ -3,9 +3,13 @@
 #   macOS : Xcode command line tools, Homebrew, Python 3.12+, Node 20+, git, curl, the Python packages of agents/ and backend/, the npm packages of the
 #           front end, agents/.env. Then it tests that all of it really works.
 #   Linux : the same checks for Python, Node and the packages (the system packages themselves you install with your package manager).
-# Called by run.command and by ./start-all.sh --install; you can also run it by hand:  ./setup.sh
+# Called by run.command and by ./start-all.sh --install; you can also run it by hand:  bash setup.sh
+#   bash setup.sh --with-office   also installs LibreOffice (only needed to read old .doc/.xls/.ppt files; about 1 GB)
+# Works on a freshly downloaded folder too (no need to make the files executable first: run it with `bash`).
 set -u
 root="$(cd "$(dirname "$0")" && pwd)"
+WITH_OFFICE=0
+for a in "$@"; do [ "$a" = "--with-office" ] && WITH_OFFICE=1; done
 OS="$(uname -s)"
 ARCH="$(uname -m)"
 MIN_PY="3.12"
@@ -73,6 +77,10 @@ manual_help() {
   Certificate errors ("SSL: CERTIFICATE_VERIFY_FAILED"): your company's root certificate is missing; IT knows it.
 TXT
 }
+
+# A folder downloaded as a zip is marked "from the internet" by macOS (Gatekeeper) and loses the executable bit of the scripts.
+if [ "$(uname -s)" = Darwin ]; then xattr -dr com.apple.quarantine "$root" 2>/dev/null || true; fi
+chmod +x "$root"/*.sh "$root"/*.command 2>/dev/null || true
 
 # ------------------------------------------------------------------------------------------------ 1. system
 say "1/6  Your computer"
@@ -159,20 +167,34 @@ for name in agents backend; do
   fi
   [ -x "$dir/.venv/bin/python" ] || "$PY" -m venv "$dir/.venv" || die "Could not create $name/.venv"
   retry 3 "$dir/.venv/bin/python" -m pip install -q --disable-pip-version-check --upgrade pip || true
-  retry 3 "$dir/.venv/bin/python" -m pip install -q --disable-pip-version-check -r "$dir/requirements.txt" \
+  # Company networks re-sign https traffic with their own certificate: the second try lets pip use the Mac's own certificate store (Keychain), where IT has put it.
+  retry 2 "$dir/.venv/bin/python" -m pip install -q --disable-pip-version-check -r "$dir/requirements.txt" \
+    || retry 2 "$dir/.venv/bin/python" -m pip install -q --disable-pip-version-check --use-feature=truststore -r "$dir/requirements.txt" \
     || die "The Python packages of $name could not be installed." "$(manual_help)"
   ok "$name: Python packages"
 done
 fe="$root/committee-report-assistant"
 [ -f "$fe/package.json" ] || die "$fe/package.json not found."
-(cd "$fe" && retry 3 npm install --no-audit --no-fund --loglevel=error) || die "The npm packages of the front end could not be installed." "$(manual_help)"
+(cd "$fe" && { retry 2 npm install --no-audit --no-fund --loglevel=error \
+    || NODE_OPTIONS="--use-system-ca ${NODE_OPTIONS:-}" retry 2 npm install --no-audit --no-fund --loglevel=error; }) \
+  || die "The npm packages of the front end could not be installed." "$(manual_help)"
 ok "front end: npm packages"
 
 if [ ! -f "$root/agents/.env" ] && [ -f "$root/agents/.env.example" ]; then
   cp "$root/agents/.env.example" "$root/agents/.env"
-  ok "agents/.env created from the example (the app runs without a model: 'rules' answers; fill in Foundry later, see README)"
+  ok "agents/.env created from agents/.env.example (empty: fill it in, or paste your own agents/.env over it)"
 else
-  ok "agents/.env exists"
+  ok "agents/.env exists (kept as it is)"
+fi
+[ -f "$root/agents/.azure-auth-record.json" ] && ok "agents/.azure-auth-record.json is there (the Azure sign-in is remembered)" \
+  || info "no agents/.azure-auth-record.json yet: if you have one, put it in the agents folder; otherwise the first model call opens a browser tab to sign in to Azure (once)"
+
+if [ "$WITH_OFFICE" = 1 ]; then
+  if have soffice || have libreoffice; then ok "LibreOffice is installed"
+  elif have brew; then
+    info "Installing LibreOffice (large download, a few minutes) ..."
+    retry 2 brew install --cask libreoffice && ok "LibreOffice installed" || warn "LibreOffice could not be installed; old .doc/.xls/.ppt files then have to be saved as .docx/.xlsx/.pptx before upload"
+  fi
 fi
 
 # ------------------------------------------------------------------------------------------------ 6. does it really work?
@@ -181,10 +203,23 @@ fail=0
 (cd "$root/agents" && .venv/bin/python -c "import app.main" 2>/tmp/setup-agents.err) && ok "agents: the service loads" || { warn "agents: the service does not load ($(tail -1 /tmp/setup-agents.err 2>/dev/null))"; fail=1; }
 (cd "$root/backend" && .venv/bin/python -c "import app.main" 2>/tmp/setup-backend.err) && ok "backend: the service loads" || { warn "backend: the service does not load ($(tail -1 /tmp/setup-backend.err 2>/dev/null))"; fail=1; }
 [ -x "$fe/node_modules/.bin/vite" ] && ok "front end: vite is there" || { warn "front end: vite is missing"; fail=1; }
+# What the agents will use: read from agents/.env by the service's own settings code. Nothing secret is printed.
+(cd "$root/agents" && .venv/bin/python - <<'PYEOF'
+from app.config import load_settings
+s = load_settings(); l = s.llm
+r = l.routing()
+print("       model access : " + ("complete" if l.configured else "NOT complete yet (the built-in rules answer until it is)"))
+print("       endpoint     : " + (l.endpoint or "empty"))
+print("       sign-in      : " + ("Azure account (Entra ID)" if l.use_entra_id and not l.api_key else ("API key" if l.api_key else "not set")))
+print("       default model: " + (r["default"] or "empty"))
+print("       small/standard/strong/vision: " + " / ".join(r["tiers"][t] or "default" for t in ("small", "standard", "strong", "vision")))
+PYEOF
+) 2>/dev/null || true
 for p in 5173 8001 8002; do
   if lsof -ti "tcp:$p" -sTCP:LISTEN >/dev/null 2>&1; then info "port $p is in use (an earlier start): ./start-all.sh frees it"; fi
 done
 [ "$fail" = 0 ] || die "Something installed but does not load. Delete the folders agents/.venv, backend/.venv and committee-report-assistant/node_modules and run ./setup.sh again."
 
-printf '\n\033[32mEverything is in place.\033[0m Start the app with ./run.command (or ./start-all.sh).\n'
+printf '\n\033[32mEverything is in place.\033[0m Start the app with:  bash run.command   (or: bash start-all.sh)\n'
+printf 'Model settings live in agents/.env (copy of agents/.env.example). After editing it, restart the app. Test them with:  bash check-model.sh\n'
 exit 0

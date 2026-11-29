@@ -33,13 +33,14 @@ free_ports() {   # stops whatever listens on our ports (an earlier start), safe 
 }
 
 if [ "${1:-}" = "--install" ] || [ "${1:-}" = "--setup" ]; then
-  exec "$root/setup.sh"   # checks and installs everything (Xcode tools, Homebrew, Python, Node, packages)
+  exec bash "$root/setup.sh"   # checks and installs everything (Xcode tools, Homebrew, Python, Node, packages)
 fi
 
 for name in agents backend; do
-  [ -x "$root/$name/.venv/bin/python" ] || { echo "Not installed yet. Run ./setup.sh first."; exit 1; }
+  [ -x "$root/$name/.venv/bin/python" ] || { echo "Not installed yet. Run:  bash setup.sh"; exit 1; }
 done
-[ -d "$root/committee-report-assistant/node_modules" ] || { echo "Not installed yet. Run ./setup.sh first."; exit 1; }
+[ -d "$root/committee-report-assistant/node_modules" ] || { echo "Not installed yet. Run:  bash setup.sh"; exit 1; }
+[ -f "$root/agents/.env" ] || { [ -f "$root/agents/.env.example" ] && cp "$root/agents/.env.example" "$root/agents/.env"; }
 
 free_ports
 mkdir -p "$logs"

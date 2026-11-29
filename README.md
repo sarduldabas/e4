@@ -26,15 +26,15 @@ API docs: http://localhost:8001/docs and http://localhost:8002/docs .
 
 | | Windows | macOS (or Linux) |
 |---|---|---|
-| Easiest | double-click `run.bat` (installs what is missing, starts, opens the browser) | double-click `run.command` in Finder, or `./run.command` (first time: `chmod +x run.command start-all.sh`) |
-| Install once | `.\start-all.ps1 -Install` | `./setup.sh` (also done by `run.command`) |
-| Start | `.\start-all.ps1` (three windows) | `./start-all.sh` (one terminal, Ctrl+C stops all; logs in `.logs/`) |
-| Python / Node | `winget install Python.Python.3.12 OpenJS.NodeJS.LTS` | installed by `./setup.sh` when missing |
-
-**Brand-new Mac:** open Terminal in this folder and run `chmod +x run.command setup.sh start-all.sh && ./run.command`. `setup.sh` checks and installs, in this order, the Apple command line tools (a window asks you to click Install), Homebrew (asks for your Mac password once), Python 3.12+, Node 20+, the Python and npm packages and `agents/.env`; then it tests that both services load. It is safe to run again; it never reinstalls what is there. Behind a VPN or proxy that blocks downloads it says so and names the manual installers.
+| Easiest | double-click `run.bat` (installs what is missing, starts, opens the browser) | open Terminal, type `bash ` (with the space), drag `run.command` into the window, press Enter. Installs everything that is missing (Apple developer tools, Homebrew, Python, Node, all packages), starts the three services and opens the browser. Safe to run again any time. |
+| Install once | `.\start-all.ps1 -Install` | `bash setup.sh` (`bash setup.sh --with-office` also installs LibreOffice for old .doc/.xls/.ppt files) |
+| Start | `.\start-all.ps1` (three windows) | `bash start-all.sh` (one terminal, Ctrl+C stops all; logs in `.logs/`) |
+| Python / Node | `winget install Python.Python.3.12 OpenJS.NodeJS.LTS` | `brew install python@3.12 node` |
 
 If PowerShell blocks the script: `powershell -NoProfile -ExecutionPolicy Bypass -File .\start-all.ps1`. Both start scripts free ports 5173, 8001 and 8002 first.
-If pip or npm cannot reach the package index (company network), set the proxy or internal index for pip/npm first.
+If pip or npm cannot reach the package index (company network), set the proxy or internal index for pip/npm first; pip and npm already retry using the Mac's own certificate store.
+
+Model settings: `agents/.env` (setup.sh creates it from `agents/.env.example`, which lists every setting that is needed, empty). Sign-in is your Azure account (Entra ID), no key; paste your own `agents/.env` and `agents/.azure-auth-record.json` over the new ones if you have them. `bash check-model.sh` tests the connection.
 
 With Docker: `docker compose up --build`, then open http://localhost:8080 .
 
