@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 
+from ..core.slides.view import of as template_view
 from ..core.slides import build_pptx, claim_ids_of, clean_style, merge, normalise, numbers_not_in, pack_plan, parse_numbers, scrub, theme_of
 from ..core.slides.spec import bad_numbers, block_numbers
 from . import assets as assets_svc
@@ -248,16 +249,21 @@ def deck_view(ctx: Context, rid: str) -> dict:
         flags = s.query(Flag).filter_by(report_id=rid, version_no=ver, status="open").all()
         sys_titles = {"_title": _t(lang, "Titel", "Title"), "_summary": _t(lang, "Management Summary", "Executive summary"), "_decision": _t(lang, "Beschluss", "Decision"),
                       "_sources": _t(lang, "Quellen", "Sources")}
+        tpl_bytes = ctx.store.get(tpl.key) if tpl else None
+        theme = theme_of(tpl_bytes, r.deck_style)
+        tv = template_view(tpl_bytes)  # what the committee's template shows around the content: the preview draws it, so it looks like the file
+        if tv is not None:
+            theme["view"] = {**tv.static(), "title_px": tv.title_px([sp["title"] for sp in specs if sp.get("kind") != "title" and sp.get("title")])}
         slides = []
         for n, (x, spec) in enumerate(zip(rows, specs), 1):
             ids = claim_ids_of(spec)
-            slides.append({"id": x.id, "n": n, "section_key": x.section_key, "section": titles.get(x.section_key) or sys_titles.get(x.section_key, x.section_key),
+            slides.append({"id": x.id, "tview": tv.slide(spec) if tv is not None else None, "n": n, "section_key": x.section_key, "section": titles.get(x.section_key) or sys_titles.get(x.section_key, x.section_key),
                            "kind": x.kind, "locked": x.kind in LOCKED_KINDS, "title": x.title, "spec": spec, "bullets": x.bullets, "chart": x.chart, "notes": x.notes, "asset_ids": x.asset_ids,
                            "user_edited": x.user_edited, "can_undo": bool(x.history), "shares_with_next": (n - 1) in joins,
                            "claims": [_claim_view(led.claims[cid], led, lang) for cid in ids if cid in led.claims],
                            "attention": sum(1 for f in flags if f.claim_id in ids and f.severity in ("blocker", "warning"))})
         undo = s.query(DeckSnapshot).filter_by(report_id=rid).order_by(DeckSnapshot.created_at.desc()).first()
-        return {"version": r.version, "state": r.state, "has_file": bool(d), "slides": slides, "theme": theme_of(ctx.store.get(tpl.key) if tpl else None, r.deck_style), "style": clean_style(r.deck_style),
+        return {"version": r.version, "state": r.state, "has_file": bool(d), "slides": slides, "theme": theme, "style": clean_style(r.deck_style),
                 "template": tpl.name if tpl else None, "design": {"basis": basis, "name": tpl.name if tpl else None}, "attention": attention(s, rid, ver, slides, titles), "export": {"slides": len(groups), "shared": sum(1 for g in groups if len(g) > 1)},
                 "ai_undo": {"label": undo.label} if undo else None}
 

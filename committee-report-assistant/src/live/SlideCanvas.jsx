@@ -4,6 +4,40 @@ import { useEffect, useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import { api } from './client.js';
 
+// A deck built inside a committee's template carries `theme.view`: what the template shows around the content (cover picture, bands, logos, labels, its title and
+// text styles). It is drawn here from plain data, so the preview looks like the PowerPoint file. Without a template the app's own design is drawn.
+const AREA = { x: 56, y: 142, w: 1168, h: 516 }; // where the slots of the layouts sit on the canvas (the PowerPoint renderer maps them into the template's content area the same way)
+const lineCount = (text, size, w) => { const per = Math.max(1, Math.floor(w / (size * 0.52))); return String(text || '').split('\n').reduce((n, ln) => n + Math.max(1, Math.ceil(ln.length / per)), 0); };
+/** the text size at which a text fits its frame: the template's own, or smaller when a long title needs it */
+const fitPx = (text, size, w, h) => { let v = size; while (v > size * 0.5 && lineCount(text, v, w) * v * 1.2 > h) v *= 0.93; return v; };
+const ALIGN = { left: 'flex-start', center: 'center', right: 'flex-end' };
+const ANCHOR = { top: 'flex-start', middle: 'center', bottom: 'flex-end' };
+
+/** The shapes of a template (bands, logos, pictures, labels) as absolutely placed elements. */
+function Shapes({ list }) {
+  return (list || []).map((sh, i) => {
+    const base = { position: 'absolute', left: sh.x, top: sh.y, width: sh.w, height: sh.h, transform: sh.rot ? `rotate(${sh.rot}deg)` : undefined, boxSizing: 'border-box' };
+    if (sh.t === 'pic') return <img key={i} src={sh.src} alt="" draggable={false} style={{ ...base, objectFit: 'fill' }} />;
+    const st = { ...base, background: sh.fill || 'transparent', border: sh.line ? `${sh.lw || 1}px solid ${sh.line}` : undefined, borderRadius: sh.t === 'ellipse' ? '50%' : sh.radius || 0 };
+    return (
+      <div key={i} style={{ ...st, display: 'flex', flexDirection: 'column', justifyContent: ANCHOR[sh.anchor || 'top'], padding: '4.8px 9.6px', overflow: 'hidden' }}>
+        {(sh.paras || []).map((p, j) => <div key={j} style={{ fontSize: p.size, fontWeight: p.bold ? 700 : 400, fontStyle: p.italic ? 'italic' : 'normal', color: p.color, fontFamily: p.font || undefined, textAlign: p.align, lineHeight: 1.2 }}>{p.text}</div>)}
+      </div>
+    );
+  });
+}
+
+/** A text of the template (the title, the subtitle) in its own frame and style; editable like any other text. */
+function Framed({ fr, value, onCommit, editable, multiline, size, color }) {
+  if (!fr) return null;
+  const px = fitPx(value, size || fr.size, fr.w - 19.2, fr.h - 9.6);
+  return (
+    <div style={{ position: 'absolute', left: fr.x, top: fr.y, width: fr.w, height: fr.h, display: 'flex', alignItems: ANCHOR[fr.anchor] || 'flex-start', justifyContent: ALIGN[fr.align] || 'flex-start', padding: '4.8px 9.6px', boxSizing: 'border-box', overflow: 'hidden', fontFamily: fr.font || undefined, fontSize: px, fontWeight: fr.bold ? 700 : 400, fontStyle: fr.italic ? 'italic' : 'normal', color: color || fr.color, textAlign: fr.align, lineHeight: 1.2 }}>
+      <Ed editable={editable} multiline={multiline} value={value} onCommit={onCommit} style={{ width: '100%' }} />
+    </div>
+  );
+}
+
 const TONE = { decision: 'primary', info: 'accent', warn: 'warn', good: 'good' };
 const fmt = (v, lang) => {
   const s = Math.abs(v) >= 1000 ? Math.round(v).toLocaleString(lang === 'en' ? 'en-US' : 'de-DE') : String(+v.toFixed(2)).replace('.', lang === 'en' ? '.' : ',');
@@ -136,15 +170,15 @@ function Chart({ b, box, th, lang }) {
 }
 
 // ---------------------------------------------------------------------------------------------- blocks
-function Bullets({ b, box, th, edit }) {
+function Bullets({ b, box, th, edit, bullet = '•', pad = 14 * 0.6 }) {
   const set = (items) => edit?.((s) => { s.items = items; });
   return (
-    <div className="sc-bullets" style={{ position: 'absolute', left: box.x, top: box.y, width: box.w, height: box.h, padding: 14 * 0.6, fontFamily: th.fonts.body, color: th.colors.text, overflow: 'hidden' }}>
+    <div className="sc-bullets" style={{ position: 'absolute', left: box.x, top: box.y, width: box.w, height: box.h, padding: pad, fontFamily: th.fonts.body, color: th.colors.text, overflow: 'hidden' }}>
       {b.items.map((it, i) => {
         const sz = b.size - (it.level ? 2 : 0); const ind = b.size * 1.1;
         return (
-          <div key={i} className="sc-li" style={{ fontSize: sz, lineHeight: 1.2, marginBottom: b.size * 0.5, paddingLeft: ind * (1 + it.level), textIndent: -ind, position: 'relative' }}>
-            <span style={{ display: 'inline-block', width: ind, textIndent: 0 }}>{it.level ? '–' : '•'}</span>
+          <div key={i} className="sc-li" style={{ fontSize: sz, lineHeight: 1.2, marginBottom: b.size * 0.5, paddingLeft: it.heading ? 0 : ind * (1 + it.level), textIndent: it.heading ? 0 : -ind, fontWeight: it.heading ? 700 : undefined, position: 'relative' }}>
+            {it.heading ? null : <span style={{ display: 'inline-block', width: ind, textIndent: 0 }}>{it.level ? '–' : bullet}</span>}
             <Ed tag="span" editable={!!edit} multiline value={it.text} onCommit={(v) => set(v ? b.items.map((x, j) => (j === i ? { ...x, text: v } : x)) : b.items.filter((_, j) => j !== i))} />
             {edit && <button className="sc-x" title="×" onClick={() => set(b.items.filter((_, j) => j !== i))}><X size={13} /></button>}
           </div>
@@ -201,7 +235,7 @@ function Table({ b, box, th, edit }) {
         <tbody>
           {b.rows.map((r, ri) => {
             const hl = b.highlight_row === ri;
-            return <tr key={ri} style={{ background: hl ? '#E3F4FD' : ri % 2 ? th.colors.soft : th.colors.bg }}>
+            return <tr key={ri} style={{ background: hl ? (th.colors.highlight || '#E3F4FD') : ri % 2 ? th.colors.soft : th.colors.bg }}>
               {r.map((c, ci) => <td key={ci} style={{ ...cell, color: th.colors.text, textAlign: numcol[ci] && ci > 0 ? 'right' : 'left', fontWeight: hl || ci === 0 ? 700 : 400 }}><Ed tag="span" editable={!!edit} value={c} onCommit={(v) => setCell(ri, ci, v)} /></td>)}
             </tr>;
           })}
@@ -238,7 +272,7 @@ function Image({ b, box, th, rid }) {
  * spec: normalised slide spec · layouts: /api/v1/slide-layouts · theme: deck theme (template or default) · page: shown number
  * onChange(nextSpec): given when the slide may be edited in place; it receives the whole new spec (the server fits it again).
  */
-export default function SlideCanvas({ spec, layouts, theme, page, lang = 'de', rid, onChange, className = '' }) {
+export default function SlideCanvas({ spec, layouts, theme, page, lang = 'de', rid, onChange, tview, className = '' }) {
   const ref = useRef(null);
   const [scale, setScale] = useState(0.5);
   useEffect(() => {
@@ -249,18 +283,55 @@ export default function SlideCanvas({ spec, layouts, theme, page, lang = 'de', r
   }, [layouts]);
   const th = { ...theme, colors: { ...theme.colors }, fonts: theme.fonts, palette: theme.palette };
   const L = layouts.layouts[spec.layout];
-  // what the footer shows: the deck's choice (theme.footer) and this slide's own (spec.style); the same rule as the PowerPoint file
+  const V = theme.view || null; // the committee's template, drawn from its own shapes (see the top of this file)
+  const P = V ? (V.protos[tview?.proto] || V.protos[V.default] || Object.values(V.protos)[0] || null) : null;
+  // what the footer shows: the deck's choice (theme.footer) and this slide's own (spec.style); the same rule as the PowerPoint file.
+  // With a template and no footer chosen by the author, the template's own footer and slide number stay as they are.
   const ft = th.footer || { show: true, source_line: true, page_number: true, text: '' };
   const hide = !ft.show || !!spec.style?.hide_footer;
-  const footer = { draw: !hide, left: hide ? '' : (ft.text || (ft.source_line ? spec.source_line : '')), page: !hide && !!ft.page_number && !spec.style?.hide_page_number };
+  const ownFooter = !!V && !(th.footer_set || []).length;
+  let footer = { draw: !hide, left: hide ? '' : (ft.text || (ft.source_line ? spec.source_line : '')), page: !hide && !!ft.page_number && !spec.style?.hide_page_number, line: true, lift: 0 };
+  if (ownFooter && footer.draw) {
+    if (V.has_footer) footer = { ...footer, draw: false };
+    else footer = { ...footer, line: false, page: footer.page && !V.has_number, draw: !!footer.left || (footer.page && !V.has_number), lift: 26 };
+  }
   const mut = (fn) => { const next = JSON.parse(JSON.stringify(spec)); fn(next); onChange(next); };
   const editTitle = (v) => mut((s) => { s.title = v || s.title; });
   const editSubtitle = (v) => mut((s) => { s.subtitle = v; });
   const editBlock = (slot) => (fn) => mut((s) => { const blk = s.blocks.find((x) => x.slot === slot); if (blk) fn(blk); });
   const editable = !!onChange;
 
+  const scaleB = (blk, f) => (f >= 0.999 ? blk : { ...blk, ...(blk.size ? { size: blk.size * f } : {}), ...(blk.label_size ? { label_size: blk.label_size * f } : {}) });
+  const drawBlock = (b, box, ed, f) => {
+    const bb = scaleB(b, f);
+    if (b.type === 'bullets') return <Bullets key={b.slot} b={bb} box={box} th={th} edit={ed} />;
+    if (b.type === 'kpis') return <Kpis key={b.slot} b={bb} box={box} th={th} edit={ed} lang={lang} />;
+    if (b.type === 'chart') return <Chart key={b.slot} b={b} box={box} th={th} lang={lang} />;
+    if (b.type === 'table') return <Table key={b.slot} b={bb} box={box} th={th} edit={ed} />;
+    if (b.type === 'callout') return <Callout key={b.slot} b={bb} box={box} th={th} edit={ed} />;
+    if (b.type === 'image') return <Image key={b.slot} b={b} box={box} th={th} rid={rid} />;
+    return null;
+  };
+  const footerEls = footer.draw && (
+    <>
+      {footer.line && <div style={{ position: 'absolute', left: layouts.footer_box.x, top: layouts.footer_box.y - 6 - footer.lift, width: 1168, height: 0.5, background: th.colors.line }} />}
+      {footer.left && <div style={{ position: 'absolute', left: layouts.footer_box.x, top: layouts.footer_box.y - footer.lift, width: layouts.footer_box.w, fontSize: 11, color: th.colors.muted, fontFamily: th.fonts.body }}>{footer.left}</div>}
+      {footer.page && <div style={{ position: 'absolute', left: layouts.page_box.x, top: layouts.page_box.y, width: layouts.page_box.w, textAlign: 'right', fontSize: 11, color: th.colors.muted, fontFamily: th.fonts.body }}>{page}</div>}
+    </>
+  );
+
   let inner;
-  if (spec.kind === 'title') {
+  let bg = th.colors.bg;
+  if (spec.kind === 'title' && V?.cover) {
+    bg = V.cover.bg;
+    inner = (
+      <>
+        <Shapes list={V.cover.shapes} />
+        <Framed fr={V.cover.title} value={spec.title} onCommit={editTitle} editable={editable} multiline />
+        {V.cover.subtitle && <Framed fr={V.cover.subtitle} value={spec.subtitle || ''} onCommit={editSubtitle} editable={editable} />}
+      </>
+    );
+  } else if (spec.kind === 'title') {
     inner = (
       <>
         <div style={{ position: 'absolute', inset: 0, background: th.colors.primary }} />
@@ -273,6 +344,28 @@ export default function SlideCanvas({ spec, layouts, theme, page, lang = 'de', r
         </div>
       </>
     );
+  } else if (P) {
+    bg = P.bg;
+    const reg = P.region;
+    const f = reg ? Math.max(0.6, Math.min(1, Math.sqrt((reg[2] / AREA.w) * (reg[3] / AREA.h)))) : 1;
+    const mapBox = (s0) => (reg ? { x: reg[0] + ((s0.x - AREA.x) / AREA.w) * reg[2], y: reg[1] + ((s0.y - AREA.y) / AREA.h) * reg[3], w: (s0.w / AREA.w) * reg[2], h: (s0.h / AREA.h) * reg[3] } : s0);
+    const texts = tview?.text_boxes && spec.blocks.length >= 1 && spec.blocks.length <= 2 && spec.blocks.every((x) => x.type === 'bullets')
+      ? [...spec.blocks].sort((x, y) => (x.slot < y.slot ? -1 : 1)) : null;
+    const thBody = P.body ? { ...th, colors: { ...th.colors, text: P.body.color }, fonts: { ...th.fonts, body: P.body.font || th.fonts.body } } : th;
+    inner = (
+      <>
+        <Shapes list={P.shapes} />
+        <Framed fr={P.title} value={spec.title} onCommit={editTitle} editable={editable} multiline size={V.title_px || undefined} color={spec.style?.title_color || undefined} />
+        {texts
+          ? texts.map((b, i) => (tview.text_boxes[i] ? <Bullets key={b.slot} b={{ ...b, size: tview.text_boxes[i].size }} box={tview.text_boxes[i]} th={thBody} edit={editable ? editBlock(b.slot) : null} bullet={P.body?.bullet ?? '•'} pad="4.8px 9.6px" /> : null))
+          : spec.blocks.map((b) => {
+            const slot = L.slots[b.slot]; if (!slot) return null;
+            const tb = b.type === 'bullets' ? tview?.blocks?.[b.slot] : null; // loose bullets: as large as the template's text allows, following a short table
+            return drawBlock(tb?.size ? { ...b, size: tb.size } : b, tb ? tb.box : mapBox(slot), editable ? editBlock(b.slot) : null, f);
+          })}
+        {footerEls}
+      </>
+    );
   } else {
     inner = (
       <>
@@ -280,24 +373,13 @@ export default function SlideCanvas({ spec, layouts, theme, page, lang = 'de', r
         <div style={{ position: 'absolute', left: 76, top: layouts.title_box.y, width: 1148, height: layouts.title_box.h, display: 'flex', alignItems: 'center', fontFamily: th.fonts.heading, fontWeight: 700, fontSize: spec.title_size, color: spec.style?.title_color || th.colors.title || th.colors.primary, lineHeight: 1.1 }}>
           <Ed editable={editable} multiline value={spec.title} onCommit={editTitle} />
         </div>
-        {spec.blocks.map((b) => {
-          const box = L.slots[b.slot]; const ed = editable ? editBlock(b.slot) : null;
-          if (b.type === 'bullets') return <Bullets key={b.slot} b={b} box={box} th={th} edit={ed} />;
-          if (b.type === 'kpis') return <Kpis key={b.slot} b={b} box={box} th={th} edit={ed} lang={lang} />;
-          if (b.type === 'chart') return <Chart key={b.slot} b={b} box={box} th={th} lang={lang} />;
-          if (b.type === 'table') return <Table key={b.slot} b={b} box={box} th={th} edit={ed} />;
-          if (b.type === 'callout') return <Callout key={b.slot} b={b} box={box} th={th} edit={ed} />;
-          if (b.type === 'image') return <Image key={b.slot} b={b} box={box} th={th} rid={rid} />;
-          return null;
-        })}
-        {footer.draw && <div style={{ position: 'absolute', left: layouts.footer_box.x, top: layouts.footer_box.y - 6, width: 1168, height: 0.5, background: th.colors.line }} />}
-        {footer.draw && footer.left && <div style={{ position: 'absolute', left: layouts.footer_box.x, top: layouts.footer_box.y, width: layouts.footer_box.w, fontSize: 11, color: th.colors.muted, fontFamily: th.fonts.body }}>{footer.left}</div>}
-        {footer.draw && footer.page && <div style={{ position: 'absolute', left: layouts.page_box.x, top: layouts.page_box.y, width: layouts.page_box.w, textAlign: 'right', fontSize: 11, color: th.colors.muted, fontFamily: th.fonts.body }}>{page}</div>}
+        {spec.blocks.map((b) => drawBlock(b, L.slots[b.slot], editable ? editBlock(b.slot) : null, 1))}
+        {footerEls}
       </>
     );
   }
   return (
-    <div ref={ref} className={`sc-frame ${className}`} style={{ position: 'relative', width: '100%', aspectRatio: `${layouts.canvas.w} / ${layouts.canvas.h}`, overflow: 'hidden', background: th.colors.bg }}>
+    <div ref={ref} className={`sc-frame ${className}`} style={{ position: 'relative', width: '100%', aspectRatio: `${layouts.canvas.w} / ${layouts.canvas.h}`, overflow: 'hidden', background: bg }}>
       <div className="sc-canvas" style={{ position: 'absolute', left: 0, top: 0, width: layouts.canvas.w, height: layouts.canvas.h, transform: `scale(${scale})`, transformOrigin: '0 0' }}>{inner}</div>
     </div>
   );

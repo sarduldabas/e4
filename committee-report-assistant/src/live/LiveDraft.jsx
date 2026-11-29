@@ -207,7 +207,7 @@ function Editor({ rid, c, reload, layouts, lang, toast }) {
             <button key={s.id} className={`thumb${i === idx ? ' on' : ''}`} draggable={editable && !isSystem(s)} onDragStart={() => { drag.current = s.id; }} onDragOver={(e) => e.preventDefault()} onDrop={() => drop(i)}
               onClick={() => setSel(s.id)} aria-label={t('Slide {n}', { n: i + 1 })} title={s.shares_with_next ? t('In the file these two share one page') : undefined}>
               <span className="t-n">{i + 1}</span>
-              <span className="t-frame"><SlideCanvas spec={s.spec} layouts={layouts} theme={theme} page={i + 1} lang={lang} rid={rid} /></span>
+              <span className="t-frame"><SlideCanvas spec={s.spec} tview={s.tview} layouts={layouts} theme={theme} page={i + 1} lang={lang} rid={rid} /></span>
               {s.attention > 0 && <span className="t-stale" title={t('open flags')} />}
             </button>
           ))}
@@ -226,7 +226,7 @@ function Editor({ rid, c, reload, layouts, lang, toast }) {
           </div>
           <div className="canvas">
             <div className={`lv-slide${editable && !slide.locked ? ' editable' : ''}`}>
-              <SlideCanvas key={slide.id} spec={slide.spec} layouts={layouts} theme={theme} page={idx + 1} lang={lang} rid={rid} onChange={editable && !slide.locked ? edit : undefined} />
+              <SlideCanvas key={slide.id} spec={slide.spec} tview={slide.tview} layouts={layouts} theme={theme} page={idx + 1} lang={lang} rid={rid} onChange={editable && !slide.locked ? edit : undefined} />
             </div>
           </div>
           <p className="canvas-hint"><Info size={13} /> {slide.locked ? t('This slide is generated from the others and cannot be edited.') : editable ? t('Click any text on the slide to edit it.') : t('The draft is being updated; editing is back in a moment.')}</p>
@@ -300,7 +300,7 @@ function Present({ deck, layouts, theme, lang, rid, start, onClose }) {
   return (
     <div className="present" onClick={() => setI((x) => Math.min(n - 1, x + 1))}>
       <button className="iconbtn light" onClick={(e) => { e.stopPropagation(); onClose(); }} aria-label={t('Exit presentation')}><X size={20} /></button>
-      <div className="present-slide"><SlideCanvas spec={deck.slides[i].spec} layouts={layouts} theme={theme} page={i + 1} lang={lang} rid={rid} /></div>
+      <div className="present-slide"><SlideCanvas spec={deck.slides[i].spec} tview={deck.slides[i].tview} layouts={layouts} theme={theme} page={i + 1} lang={lang} rid={rid} /></div>
       <p className="present-hint">{i + 1} / {n} · {t('Arrow keys to move · Esc to close')}</p>
     </div>
   );

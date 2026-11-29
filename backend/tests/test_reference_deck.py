@@ -226,3 +226,34 @@ def test_the_closing_slide_of_a_template_stays_last_and_slides_use_the_layout_th
     out = Presentation(io.BytesIO(data))
     assert [s.shapes.title.text_frame.text for s in out.slides][-1] == "Vielen Dank" and len(out.slides) == 4
     assert fidelity.check(tpl, data) == []
+
+
+# ------------------------------------------------------------------------------------------------ the preview in the browser draws the template too
+def test_the_preview_gets_the_cover_the_bands_and_the_title_style_of_the_template():
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
+    from make_test_kit import make_template
+    from app.core.slides import view
+
+    tv = view.of(make_template())
+    st = tv.static()
+    cover = st["cover"]
+    assert any(sh["t"] == "pic" for sh in cover["shapes"]), "the cover picture"
+    assert any("TESTKIT" in (p["text"]) for sh in cover["shapes"] for p in sh.get("paras", [])), "the template's own label on the cover"
+    assert cover["title"]["align"] == "center" and cover["title"]["font"] == "Georgia"
+    proto = st["protos"][st["default"]]
+    fills = {sh.get("fill") for sh in proto["shapes"]}
+    assert "#C81478" in fills and "#FFC800" in fills, "band and stripe of the content slides"
+    assert proto["title"]["align"] == "center" and proto["region"] and proto["body"]["font"] == "Georgia"
+    # a slide that is only text: its own frame and size, from the template; a slide with a table: the bullets follow the table
+    text = {"kind": "content", "layout": "bullets", "title": "T", "blocks": [{"slot": "bullets", "type": "bullets", "items": [{"text": "Ein Satz.", "level": 0}]}]}
+    assert tv.slide(text)["text_boxes"][0]["size"] >= 30
+    tab = {"kind": "content", "layout": "table-text", "title": "T", "blocks": [
+        {"slot": "table", "type": "table", "header": ["A", "B"], "rows": [["1", "2"]], "widths": [1, 1], "size": 16},
+        {"slot": "bullets", "type": "bullets", "items": [{"text": "Ein Satz.", "level": 0}], "size": 18}]}
+    box = tv.slide(tab)["blocks"]["bullets"]["box"]
+    assert box["y"] < 300, "the text follows a short table instead of sitting at the bottom"
+    assert tv.title_px(["Kurz"]) >= tv.title_px(["Ein sehr langer Titel " * 6])
+    assert view.of(b"not a deck") is None

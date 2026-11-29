@@ -284,24 +284,11 @@ class Deck:
 
     # ------------------------------------------------------------ the template's own text frames
     def _proto_for(self, spec: dict):
-        """The layout of the reference that suits the slide: one body for a text slide, two bodies for two columns, else the layout most content slides use."""
-        protos = self.ref.protos
-        if not protos:
-            return None
-        n = len(self._text_only(spec))
-        if n:
-            fits = [p for p in protos.values() if len(p.body) == n] or ([p for p in protos.values() if len(p.body) >= 1] if n == 1 else [])
-            if fits:
-                return max(fits, key=lambda p: p.count)
-        return protos.get(self.ref.layout) or next(iter(protos.values()))
+        return reference.proto_for(self.ref, spec)
 
     @staticmethod
     def _text_only(spec: dict) -> list[dict]:
-        """The bullet blocks of a slide that has nothing else (one text, or two columns): they go into the template's body placeholders."""
-        blocks = spec.get("blocks") or []
-        if 1 <= len(blocks) <= 2 and all(b["type"] == "bullets" for b in blocks):
-            return sorted(blocks, key=lambda b: b["slot"])  # "bullets" before "bullets2"
-        return []
+        return reference.text_only(spec)
 
     def _body_placeholders(self, sl, n: int) -> list:
         from pptx.enum.shapes import PP_PLACEHOLDER

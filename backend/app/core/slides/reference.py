@@ -43,6 +43,7 @@ class Furniture:
     blob: bytes = b""
     element: object = None
     ph: object = None  # placeholder type of an edge element (slide number, footer, date)
+    shape: object = None  # the shape of the reference it was taken from (the preview in the browser draws it)
 
 
 @dataclass
@@ -187,11 +188,11 @@ def _furniture(slides: list, layout, region, W: int, H: int, ref: Reference) -> 
             continue
         if sh.shape_type == MSO_SHAPE_TYPE.PICTURE:
             try:
-                out.append(Furniture("pic", int(sh.left), int(sh.top), int(sh.width), int(sh.height), blob=sh.image.blob))
+                out.append(Furniture("pic", int(sh.left), int(sh.top), int(sh.width), int(sh.height), blob=sh.image.blob, shape=sh))
             except Exception:  # noqa: BLE001
                 ref.warnings.append("a repeated picture could not be copied")
         elif not _has_rel(sh._element):
-            out.append(Furniture("xml", int(sh.left), int(sh.top), int(sh.width), int(sh.height), element=copy.deepcopy(sh._element)))
+            out.append(Furniture("xml", int(sh.left), int(sh.top), int(sh.width), int(sh.height), element=copy.deepcopy(sh._element), shape=sh))
         else:
             ref.warnings.append("a repeated shape with embedded media was left out")
     for t, sh in edge.items():
@@ -288,6 +289,28 @@ def cover_shapes(slide) -> tuple[object | None, object | None]:
         if rest:
             sub = min(rest, key=lambda sh: sh.top or 0)
     return title, sub
+
+
+def text_only(spec: dict) -> list[dict]:
+    """The bullet blocks of a slide that has nothing else (one text, or two columns): they go into the template's body placeholders."""
+    blocks = spec.get("blocks") or []
+    if 1 <= len(blocks) <= 2 and all(b["type"] == "bullets" for b in blocks):
+        return sorted(blocks, key=lambda b: b["slot"])  # "bullets" before "bullets2"
+    return []
+
+
+def proto_for(ref: "Reference", spec: dict):
+    """The layout of the reference that suits the slide: one body for a text slide, two bodies for two columns, else the layout most content slides use.
+    The PowerPoint file and the preview in the browser both ask here, so they always choose the same one."""
+    protos = ref.protos
+    if not protos:
+        return None
+    n = len(text_only(spec))
+    if n:
+        fits = [p for p in protos.values() if len(p.body) == n] or ([p for p in protos.values() if len(p.body) >= 1] if n == 1 else [])
+        if fits:
+            return max(fits, key=lambda p: p.count)
+    return protos.get(ref.layout) or next(iter(protos.values()))
 
 
 def _fresh_ids(tree, el) -> None:
