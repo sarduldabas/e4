@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { setLang as applyLang } from './i18n.js';
 import { assessBrief, briefPayload } from './api.js';
 import { blankWorkspace, sampleWorkspace, detect, includedSections, reportMeta } from './workspace.js';
-import { buildSlides, REPORTS, SAMPLE_TRANSCRIPT } from './data.js';
+import { buildSlides, REPORTS, SAMPLE_TRANSCRIPT, SAMPLE_BRIEF } from './data.js';
 import { TopBar, HomeBar } from './components/TopBar.jsx';
 import Home from './components/Home.jsx';
 import StageBrief from './components/StageBrief.jsx';
@@ -48,7 +48,11 @@ export default function App() {
   const setLang = (l) => {
     setLangState(l);
     // The sample brief is stored text: keep it in the chosen language as long as the user has not edited it.
-    setWs((w) => (w && Object.values(SAMPLE_TRANSCRIPT).includes(w.brief.text) ? { ...w, brief: { ...w.brief, text: SAMPLE_TRANSCRIPT[l] } } : w));
+    setWs((w) => {
+      if (!w) return w;
+      const swap = [SAMPLE_TRANSCRIPT, SAMPLE_BRIEF].find((m) => Object.values(m).includes(w.brief.text));
+      return swap ? { ...w, brief: { ...w.brief, text: swap[l] } } : w;
+    });
   };
   applyLang(lang); // set before children render so every t() call sees the active language
   const [toasts, toast] = useToasts();

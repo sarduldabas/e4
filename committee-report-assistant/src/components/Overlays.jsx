@@ -15,7 +15,7 @@ export function VersionsDrawer({ ws, onClose, toast }) {
       <section className="ver-card current">
         <div className="ver-top"><span className="ver-badge">{ws.version}</span><strong>{t("Current draft")}</strong><span className="pill warn">{t("Draft")}</span></div>
         <p className="muted small">{ws.sample ? `Katrin Weber · ${t('autosaved today, 23:41')}` : t('Autosaved just now')}</p>
-        {ws.sample && <p className="small">{t("Addresses the three points FAKOM raised on 05.11.2026.")}</p>}
+        {ws.sample && <p className="small">{t("Addresses the three points the committee raised on 05.11.2026.")}</p>}
         {ws.sample && <button className="btn sm" onClick={() => setCompare((v) => !v)}><GitCompare size={14} /> {compare ? t('Hide comparison') : t('Compare with v1')}</button>}
         {compare && (
           <ul className="diff">

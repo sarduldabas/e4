@@ -2,6 +2,7 @@ import { t } from '../i18n.js';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { CapacityChart, CostChart, PriceChart, RiskMatrix, Gantt, OptionsTable, riskLevel } from './Charts.jsx';
 import { RISKS, USER, fmtDate, slideText } from '../data.js';
+import './demo-extras.css';
 
 /** Scales a fixed 960x540 slide to whatever width its container has. */
 export function SlideFrame({ children, className = '' }) {
@@ -57,7 +58,7 @@ export function Slide({ slide, ctx, editable = false, onEdit = () => {} }) {
   }
 
   return (
-    <div className={`slide sl-${slide.layout}`}>
+    <div className={`slide sl-${slide.layout}${slide.look?.accent ? ' x-acc' : ''}${slide.look?.emph ? ' x-emph' : ''}${slide.look?.big ? ' x-big' : ''}`} style={slide.look?.accent ? { '--accent': slide.look.accent } : undefined}>
       <div className="sl-top"><span>{t(committee)} · {fmtDate(date)}</span><i /></div>
       <Ed as="h2" className="sl-title" value={show(slide.title)} editable={editable} onCommit={(txt) => onEdit({ title: txt })} />
       <div className="sl-body">

@@ -8,6 +8,7 @@ import { detect, openItems, reportMeta } from '../workspace.js';
 import { ActionBar, Avatar, Modal, SourceIcon, useInterval } from './ui.jsx';
 import { Slide, SlideFrame } from './Slide.jsx';
 import AskAI, { useThread } from './AskAI.jsx';
+import { SAMPLE_FILES } from '../sample/index.js';
 
 const BUILD_STEPS = ['Mapping 7 sections to the committee template', 'Placing 5 charts and the options table', 'Writing speaker notes', 'Checking every figure against the analysis'];
 const shorten = (b) => { const cut = b.search(/[;,(]| – | — /); return cut > 38 ? `${b.slice(0, cut).trim().replace(/[.,;:]$/, '')}.` : b; };
@@ -65,11 +66,16 @@ function ExportModal({ onClose, ws, toast }) {
   const [state, setState] = useState('idle');
   const [pct, setPct] = useState(0);
   useInterval(() => setPct((p) => { if (p >= 100) { setState('done'); return 100; } return p + 8; }), 120, state === 'running');
-  const name = `Committee_report_FAKOM_2026-12-03_${ws.version}.${fmt}`;
+  const name = `Committee_report_${reportMeta(ws).dateIso}_${ws.version}.${fmt}`;
+  const download = () => {
+    const a = document.createElement('a');
+    a.href = SAMPLE_FILES[getLang()][fmt]; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+  };
   return (
     <Modal title={t("Export presentation")} onClose={onClose} width={520}
       footer={state === 'done'
-        ? <><span className="grow" /><button className="btn primary" onClick={() => { toast(t('Export ready. In the full product the file downloads here.')); onClose(); }}>{t("Done")}</button></>
+        ? <><span className="grow" /><button className="btn primary" onClick={() => { download(); toast(t('Sample file downloaded.')); onClose(); }}>{t("Download")}</button></>
         : <><span className="grow" /><button className="btn quiet" onClick={onClose}>{t("Cancel")}</button><button className="btn primary" disabled={state === 'running'} onClick={() => { setState('running'); setPct(0); }}>{state === 'running' ? t('Creating file…') : t('Export')}</button></>}>
       {state === 'idle' && (
         <div className="export">
@@ -85,7 +91,7 @@ function ExportModal({ onClose, ws, toast }) {
         <div className="export">
           <div className="run-bar"><i style={{ width: `${pct}%` }} /></div>
           <p>{state === 'done' ? <><Check size={16} className="ok" /> {t('{name} is ready.', { name })}</> : t('Placing charts and applying the template…')}</p>
-          {state === 'done' && <p className="muted small">{t("Prototype note: file generation runs in the backend (python-pptx or Open XML) in the full product.")}</p>}
+          {state === 'done' && <p className="muted small">{t("The demo hands you a ready-made sample file. In Live mode the backend builds the file from your own report.")}</p>}
         </div>
       )}
     </Modal>
@@ -128,7 +134,7 @@ export default function StageReport({ ws, setDeck, setAnalysis, markDeckStale, o
     const names = { slide: t('This slide'), section: t('This section'), deck: t('Whole deck') };
     const id = addMsg({ text: cmdText, tag: names[scope], pending: true });
     const targets = d.slides.filter((x) => (scope === 'deck' ? true : scope === 'section' ? x.sectionId === slide.sectionId : x.id === slide.id));
-    const prev = targets.map((x) => ({ id: x.id, bullets: x.bullets, notes: x.notes, title: x.title }));
+    const prev = targets.map((x) => ({ id: x.id, bullets: x.bullets, notes: x.notes, title: x.title, look: x.look }));
     setTimeout(() => {
       const did = new Set();
       targets.forEach((x) => {
@@ -136,11 +142,17 @@ export default function StageReport({ ws, setDeck, setAnalysis, markDeckStale, o
         if (/short|trim|concise|kürz|kurz|straff/i.test(cmdText)) { patchSlide(x.id, { bullets: x.bullets.map((b) => shorten(sq(b))) }); did.add(t('Text shortened')); }
         else if (/note|notiz/i.test(cmdText)) { patchSlide(x.id, { notes: t('Talking points: {p}', { p: x.bullets.map(sq).join(' ') }) }); did.add(t('Speaker notes added')); }
         else if (/conclusion|title|titel|aussage/i.test(cmdText)) { patchSlide(x.id, { title: sq(x.title).replace(/[.]$/, '') }); did.add(t('Title turned into a statement')); }
+        else if (/colou?r|farb|blue|green|red|orange|blau|grün|rot/i.test(cmdText)) {
+          const c = /orange/i.test(cmdText) ? '#c2570c' : /red|rot/i.test(cmdText) ? '#b4232a' : /blue|blau/i.test(cmdText) ? '#1f5f99' : /green|grün/i.test(cmdText) ? '#2f7d32' : '#00796b';
+          patchSlide(x.id, { look: { ...x.look, accent: c } }); did.add(t('Accent colour changed'));
+        }
+        else if (/emphasi[sz]e|highlight|key point|bold|hervor|fett|wichtig/i.test(cmdText)) { patchSlide(x.id, { look: { ...x.look, emph: true } }); did.add(t('Key point emphasised')); }
+        else if (/larger|bigger|big|größer|groß|lesbar|readab/i.test(cmdText)) { patchSlide(x.id, { look: { ...x.look, big: true } }); did.add(t('Text made larger')); }
       });
       if (did.size) {
-        const undo = () => { prev.forEach((p) => patchSlide(p.id, { bullets: p.bullets, notes: p.notes, title: p.title })); updateMsg(id, { undo: null, undone: true }); };
+        const undo = () => { prev.forEach((p) => patchSlide(p.id, { bullets: p.bullets, notes: p.notes, title: p.title, look: p.look })); updateMsg(id, { undo: null, undone: true }); };
         updateMsg(id, { pending: false, reply: t('Done: {what}.', { what: [...did].join(', ') }), undo });
-      } else updateMsg(id, { pending: false, tone: 'warn', reply: t('This is a demo: I can shorten the text, add speaker notes or turn titles into statements. The live version understands any request.') });
+      } else updateMsg(id, { pending: false, tone: 'warn', reply: t('This is a demo: I can shorten the text, add speaker notes, turn titles into statements, change the colour, emphasise the key point or make the text larger. The live version understands any request.') });
       setBusy(false);
     }, 1100);
   };

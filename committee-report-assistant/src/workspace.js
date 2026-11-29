@@ -37,11 +37,13 @@ export function detect(brief) {
   const o = brief.overrides || {};
   const preset = COMMITTEES.find((c) => c.id === brief.presetCommittee);
   const byText =
-    /fakom/i.test(txt) ? COMMITTEES[0]
-      : /technical steering|technische[nr]? lenkungsausschuss/i.test(txt) ? COMMITTEES[1]
+    /technical steering|technische[nr]? lenkungsausschuss/i.test(txt) ? COMMITTEES[1]
         : /investment committee|investitionsausschuss/i.test(txt) ? COMMITTEES[2] : null;
   const known = byText || preset || null;
-  const committee = o.committee ?? known?.name ?? null;
+  // A committee that is not one of the three known ones is taken from the words as they are said ("the Technical Development Committee", "Technischer Entwicklungsausschuss").
+  const free = known ? null : ((txt.match(/\b((?:[A-Z][\w&-]*\s+){1,4}(?:Committee|Board|Council))\b/)
+    || txt.match(/\b((?:[A-ZÄÖÜ][\wäöüß]+\s+)?[A-ZÄÖÜ][\wäöüß-]*(?:ausschuss|lenkungskreis|gremium))\b/))?.[1].replace(/^(?:The|Our|My|This)\s+/i, '') || null);
+  const committee = o.committee ?? known?.name ?? free ?? null;
   const date = o.date ?? parseDate(txt) ?? (known ? fmtDate(known.date) : null);
   const topic = o.topic ?? inferTopic(txt);
   const audience = o.audience ?? (/senior management|top management|board|geschäftsführung|vorstand|oberes management/i.test(txt) ? 'Senior management' : committee ? t('{committee} members', { committee: t(committee) }) : null);
@@ -91,15 +93,15 @@ export function blankWorkspace({ committeeId = null, text = '' } = {}) {
 
 export function sampleWorkspace(title) {
   const brief = {
-    text: SAMPLE_TRANSCRIPT[getLang()], overrides: {}, presetCommittee: 'fakom', files: sampleFiles(), links: [],
+    text: SAMPLE_TRANSCRIPT[getLang()], overrides: {}, presetCommittee: 'tdc', files: sampleFiles(), links: [],
     connectors: freshConnectors(),
     answers: { q1: 'approve', q2: 'yes', q3: 'align' },
     outline: clone(OUTLINE),
   };
   const analysis = baseAnalysis('done');
   analysis.reviewed = { s1: true, s2: true, s6: true };
-  analysis.comments = { s4: [{ who: 'jm', text: 'FAKOM asked for a sensitivity analysis in v1. Is it covered now?', when: 'Yesterday, 17:42', resolved: false }] };
-  const slides = buildSlides(analysis.sections, { qc: null, title: REPORTS[0].title, committee: 'FAKOM', date: '2026-12-03', version: 'v2' });
+  analysis.comments = { s4: [{ who: 'jm', text: 'The committee asked for a sensitivity analysis in v1. Is it covered now?', when: 'Yesterday, 17:42', resolved: false }] };
+  const slides = buildSlides(analysis.sections, { qc: null, title: REPORTS[0].title, committee: 'Technical Development Committee', date: '2026-12-03', version: 'v2' });
   return {
     id: 'r1', title: title || REPORTS[0].title, version: 'v2', sample: true,
     brief, analysis, deck: { status: 'ready', slides, active: 0, staleSections: [] },

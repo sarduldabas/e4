@@ -1,13 +1,17 @@
 import { t } from '../i18n.js';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ArrowUp, Mic } from 'lucide-react';
-import { REPORTS, fmtDate, USER } from '../data.js';
+import { REPORTS, SAMPLE_BRIEF, fmtDate, USER } from '../data.js';
+import { getLang } from '../i18n.js';
 import { Avatars } from './ui.jsx';
 
 const STATUS_CLASS = { Draft: 'draft', Presented: 'presented', Decided: 'decided' };
 
 export default function Home({ onNew, onOpen, draft, onResume }) {
-  const [text, setText] = useState('');
+  // The demo starts with a short description in the box, so that the whole flow can be shown at once: just press the arrow (clear it to start empty).
+  const lang = getLang();
+  const [text, setText] = useState(SAMPLE_BRIEF[lang]);
+  useEffect(() => { setText((x) => (Object.values(SAMPLE_BRIEF).includes(x) ? SAMPLE_BRIEF[lang] : x)); }, [lang]);
   const submit = (e) => { e?.preventDefault(); onNew({ text: text.trim() }); };
 
   return (

@@ -1,0 +1,8 @@
+/* Looks that the demo's Ask AI can give a slide (colour, emphasis, size). Only used by the demo slides. */
+.slide.x-acc .sl-title { color: var(--accent); }
+.slide.x-acc .sl-top i { background: var(--accent); }
+.slide.x-emph .sl-bullets li:first-child { font-weight: 600; color: var(--ink); background: color-mix(in srgb, var(--accent) 12%, #fff); border-radius: 6px; padding: 8px 10px 8px 24px; }
+.slide.x-emph .sl-bullets li:first-child::before { left: 8px; top: 17px; }
+.slide.x-big .sl-bullets li { font-size: 19px; }
+.slide.x-big .sl-bullets { gap: 10px; }
+.slide.x-big .sl-bullets.small li { font-size: 16px; }

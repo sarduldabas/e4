@@ -158,7 +158,7 @@ export default function StageBrief({ ws, assessment, setBrief, briefChanged, onS
 
   const readyFiles = b.files.filter((f) => f.status === 'ready').length;
   const words = (b.text || '').trim().split(/\s+/).filter(Boolean).length;
-  const hasPrecedent = b.files.some((f) => /fakom_report/i.test(f.name));
+  const hasPrecedent = b.files.some((f) => /(fakom|committee)_report/i.test(f.name));
   const unanswered = BRIEF_QUESTIONS.filter((q) => !b.answers[q.id]);
 
   const localHints = [];

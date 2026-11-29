@@ -19,14 +19,14 @@ export const PEOPLE = [
 ];
 
 export const COMMITTEES = [
-  { id: 'fakom', name: 'FAKOM', date: '2026-12-03', template: 'FAKOM standard template · 12 slides', hasReport: true },
+  { id: 'tdc', name: 'Technical Development Committee', date: '2026-12-03', template: 'Committee standard template · 12 slides', hasReport: true },
   { id: 'tsc', name: 'Technical Steering Committee', date: '2026-12-17', template: 'Committee standard template · 10 slides', hasReport: false },
   { id: 'ic', name: 'Investment Committee', date: '2027-01-14', template: 'Investment template · 14 slides', hasReport: false },
 ];
 
 export const REPORTS = [
-  { id: 'r1', title: 'Dual-sourcing strategy for high-voltage battery cells', committee: 'FAKOM', date: '2026-12-03', version: 'v2', status: 'Draft', stage: 2, edited: 'Today, 23:41', people: ['kw', 'jm', 'ls'] },
-  { id: 'r2', title: 'Module supply: volume split and review gate', committee: 'FAKOM', date: '2025-06-18', version: 'v1', status: 'Decided', stage: 3, edited: '18.06.2025', people: ['kw', 'ls'] },
+  { id: 'r1', title: 'Dual-sourcing strategy for high-voltage battery cells', committee: 'Technical Development Committee', date: '2026-12-03', version: 'v2', status: 'Draft', stage: 2, edited: 'Today, 23:41', people: ['kw', 'jm', 'ls'] },
+  { id: 'r2', title: 'Module supply: volume split and review gate', committee: 'Technical Development Committee', date: '2025-06-18', version: 'v1', status: 'Decided', stage: 3, edited: '18.06.2025', people: ['kw', 'ls'] },
   { id: 'r3', title: 'Charging partner shortlist', committee: 'Technical Steering Committee', date: '2026-10-08', version: 'v3', status: 'Presented', stage: 3, edited: '09.10.2026', people: ['kw', 'jm'] },
 ];
 
@@ -37,7 +37,7 @@ export const SOURCES = [
   { id: 3, kind: 'xlsx', name: 'Cost_model_Q3.xlsx', origin: 'Uploaded', loc: 'Sheets Options, Volumes, Exposure', detail: '6 sheets · price curves', excerpt: 'Annual volume 32 GWh (about 400,000 vehicles at 80 kWh). Premium option 2 vs option 1: EUR 0.6 per kWh. Qualification budget (sheet Options): EUR 15.1M. Contribution margin per vehicle: EUR 4,500.' },
   { id: 4, kind: 'mail', name: 'RE: Cell qualification timeline', origin: 'Uploaded', loc: 'Message from J. Meier, 14.10.2026', detail: 'Email thread · 7 messages', excerpt: 'Qualification effort for the second source is EUR 14.2M including sample cells and test capacity. First volume about 14 months after contract award.' },
   { id: 5, kind: 'chat', name: 'Teams export: Sourcing sync', origin: 'Uploaded', loc: 'Messages of 29.10. and 03.11.', detail: 'Chat export · 212 messages', excerpt: 'Supply interruption scenario agreed with Production: six weeks without cells stops roughly 7,700 vehicles per week.' },
-  { id: 6, kind: 'pptx', name: 'FAKOM_Report_2025-Q2.pptx', origin: 'Uploaded', loc: 'Slides 4 and 9', detail: 'Previous FAKOM report · used as precedent', excerpt: 'Decision FAKOM 18.06.2025: dual sourcing for modules, 60/40 volume split, review gate after 12 months of dual supply.' },
+  { id: 6, kind: 'pptx', name: 'Committee_Report_2025-Q2.pptx', origin: 'Uploaded', loc: 'Slides 4 and 9', detail: 'Previous committee report · used as precedent', excerpt: 'Committee decision 18.06.2025: dual sourcing for modules, 60/40 volume split, review gate after 12 months of dual supply.' },
   { id: 7, kind: 'confluence', name: 'Battery Platform: Sourcing Strategy', origin: 'Confluence', loc: 'Section 2, Current situation', detail: 'Internal page', excerpt: 'All high-voltage cells for the platform are currently sourced from Supplier A. Supply contract runs until 2032.' },
   { id: 8, kind: 'jira', name: 'BAT-2231 Cell qualification status', origin: 'Jira', loc: 'Description and comments', detail: 'Internal ticket', excerpt: 'Qualification plan: samples Q2 2027, validation Q3 and Q4 2027, release January 2028, first volume March 2028.' },
   { id: 9, kind: 'wiki', name: 'Cell supplier guidelines', origin: 'Wiki', loc: 'Chapter 4', detail: 'Internal page', excerpt: 'Strategic components require at least two qualified sources before start of production.' },
@@ -58,17 +58,25 @@ export const CONNECTORS = [
 // ------------------------------- Brief -------------------------------------
 export const SAMPLE_TRANSCRIPT = {
   en:
-    'I need to prepare the FAKOM report for 3 December on our dual-sourcing strategy for high-voltage battery cells. ' +
+    'I need to prepare the report for the Technical Development Committee on 3 December on our dual-sourcing strategy for high-voltage battery cells. ' +
     'Today everything comes from Supplier A, and the guideline wants two qualified sources before start of production. ' +
     'I am comparing a single source, a 60/40 split with Supplier B, and a version with a regional plant for Supplier B. ' +
     'I think the 60/40 split is the right one, but the committee will want to see cost, risk and timeline. ' +
     'Last time they asked for a sensitivity analysis, so please include that.',
   de:
-    'Ich muss den FAKOM-Bericht für den 3. Dezember zu unserer Dual-Sourcing-Strategie für Hochvolt-Batteriezellen vorbereiten. ' +
+    'Ich muss den Bericht für den Technischen Entwicklungsausschuss am 3. Dezember zu unserer Dual-Sourcing-Strategie für Hochvolt-Batteriezellen vorbereiten. ' +
     'Heute kommt alles von Lieferant A, und die Richtlinie verlangt vor Produktionsstart zwei qualifizierte Quellen. ' +
     'Ich vergleiche eine Einzelquelle, eine 60/40-Aufteilung mit Lieferant B und eine Variante mit einem regionalen Werk für Lieferant B. ' +
     'Ich halte die 60/40-Aufteilung für richtig, aber das Gremium wird Kosten, Risiko und Zeitplan sehen wollen. ' +
     'Beim letzten Mal wurde eine Sensitivitätsanalyse gefordert, bitte nehmen Sie diese auf.',
+};
+
+// The short description that the demo starts with (home screen and brief): committee, date, topic and the options in two sentences.
+export const SAMPLE_BRIEF = {
+  en: 'The Technical Development Committee meets on 3 December. I need the report on our dual-sourcing strategy for high-voltage battery cells. ' +
+    'Today everything comes from Supplier A; I am comparing a single source, a 60/40 split with Supplier B and a plant in the EU, and I favour the 60/40 split.',
+  de: 'Technischer Entwicklungsausschuss am 3. Dezember: Ich brauche den Bericht zu unserer Dual-Sourcing-Strategie für Hochvolt-Batteriezellen. ' +
+    'Heute kommt alles von Lieferant A; ich vergleiche eine Einzelquelle, eine 60/40-Aufteilung mit Lieferant B und ein Werk in der EU und favorisiere die 60/40-Aufteilung.',
 };
 
 export const OUTLINE = [
@@ -85,7 +93,7 @@ export const OUTLINE = [
 export const BRIEF_QUESTIONS = [
   { id: 'q1', text: 'What do you need from the committee?', options: [{ id: 'approve', label: 'Approve an option' }, { id: 'info', label: 'For information' }, { id: 'budget', label: 'Release budget' }, { id: 'postpone', label: 'Postpone' }] },
   { id: 'q2', text: 'Do you already favour an option?', options: [{ id: 'yes', label: 'Yes, dual source 60/40' }, { id: 'compare', label: 'Not yet, compare first' }] },
-  { id: 'q3', text: 'Should this stay consistent with an earlier decision?', textWithPrecedent: 'I found last year’s FAKOM report. Should this stay consistent with its decisions?', options: [{ id: 'align', label: 'Yes, align with it' }, { id: 'fresh', label: 'No, start fresh' }] },
+  { id: 'q3', text: 'Should this stay consistent with an earlier decision?', textWithPrecedent: 'I found last year’s committee report. Should this stay consistent with its decisions?', options: [{ id: 'align', label: 'Yes, align with it' }, { id: 'fresh', label: 'No, start fresh' }] },
 ];
 
 // ------------------------------- Analysis ----------------------------------
@@ -124,7 +132,7 @@ export const RISKS = [
   { id: 'R5', name: 'Supply interruption during ramp-up', l: 1, i: 3, mitigation: 'Safety stock of four weeks until release in January 2028.' },
 ];
 export const MILESTONES = [
-  { id: 'm1', label: 'FAKOM decision', type: 'ms', at: 2, text: '03.12.2026' },
+  { id: 'm1', label: 'Committee decision', type: 'ms', at: 2, text: '03.12.2026' },
   { id: 'm2', label: 'Contract award', type: 'ms', at: 3, text: 'Jan 2027' },
   { id: 'b1', label: 'Sample qualification', type: 'bar', from: 6, to: 15, text: 'Q2–Q4 2027' },
   { id: 'm3', label: 'Release', type: 'ms', at: 15, text: 'Jan 2028' },
@@ -151,7 +159,7 @@ export const SECTIONS = [
     bullets: [
       'Supplier A delivers all cells for the platform today, under a contract that runs until 2032.{7}',
       'Chapter 4 of the supplier guidelines requires at least two qualified sources for strategic components.{9}',
-      'FAKOM approved a 60/40 volume split with a 12-month review gate for module supply on 18.06.2025; this proposal follows that precedent.{6}',
+      'The committee approved a 60/40 volume split with a 12-month review gate for module supply on 18.06.2025; this proposal follows that precedent.{6}',
       'Scope: high-voltage cells for 2027–2032. Modules and packs are out of scope.{7}',
     ],
   },
@@ -197,7 +205,7 @@ export const SECTIONS = [
     id: 's7', confidence: 'high', sources: [3, 6, 8],
     headline: 'Approve option 2 and review the volume split after 12 months of dual supply.',
     bullets: [
-      'FAKOM approval on 03.12.2026, contract award to Supplier B in January 2027.{8}',
+      'Committee approval on 03.12.2026, contract award to Supplier B in January 2027.{8}',
       'Release the qualification budget of %QC% for sample cells and test capacity.{3}{4}',
       'Review gate in March 2029: confirm or change the 60/40 split based on quality, price and capacity.{6}',
     ],
@@ -207,7 +215,7 @@ export const SECTIONS = [
 export const COMMITTEE_QA = [
   { q: 'Is the premium justified by the expected loss?', a: 'At a one-in-ten-years chance of a six-week outage, the expected loss is about €21M per year, close to the €19M premium. The case rests on guideline compliance and exposure size, not on expected value alone. Say so openly.', cites: [3, 5, 9] },
   { q: 'How does this compare to the module decision of June 2025?', a: 'Same structure: 60/40 split and a 12-month review gate. The difference is that cells carry about ten times the volume exposure of modules.', cites: [6] },
-  { q: 'When can we change the volume split?', a: 'At the review gate in March 2029, after twelve months of dual supply. Earlier changes need a new FAKOM decision.', cites: [6, 8] },
+  { q: 'When can we change the volume split?', a: 'At the review gate in March 2029, after twelve months of dual supply. Earlier changes need a new committee decision.', cites: [6, 8] },
   { q: 'What happens if Supplier B misses qualification?', a: 'Supplier A volume continues under a contract extension, and four weeks of safety stock cover the gap. Option 2 then reverts to single sourcing without penalty.', cites: [4, 8] },
 ];
 
@@ -215,7 +223,7 @@ export const CHAT_SUGGESTIONS = ['Why is option 3 more expensive?', 'What change
 export function replyTo(msg) {
   const m = msg.toLowerCase();
   if (m.includes('option 3') || m.includes('option 3') || m.includes('expensive') || m.includes('eu plant') || m.includes('teuer') || m.includes('werk')) return { text: 'Option 3 buys cells for Supplier B’s 40% share from a regional plant at €74.25 per kWh instead of €70.5 per kWh at the standard plant. That lifts the blended cost to €71.1 per kWh.', cites: [2, 3] };
-  if (m.includes('v1') || m.includes('change') || m.includes('änder') || m.includes('geändert')) return { text: 'v2 adds the TCO sensitivity, Supplier B capacity data to 2029 and a review gate for the volume split. These are the three points FAKOM raised on 05.11.2026.', cites: [6] };
+  if (m.includes('v1') || m.includes('change') || m.includes('änder') || m.includes('geändert')) return { text: 'v2 adds the TCO sensitivity, Supplier B capacity data to 2029 and a review gate for the volume split. These are the three points the committee raised on 05.11.2026.', cites: [6] };
   if (m.includes('challenge') || m.includes('counter') || m.includes('wrong') || m.includes('hinterfrag') || m.includes('gegenargument') || m.includes('falsch')) return { text: 'Strongest counter-argument: the premium is certain while an interruption is not. At a one-in-ten-years chance, the expected loss is about €21M per year, roughly equal to the €19M premium. The recommendation holds mainly because the guideline requires two sources.', cites: [3, 9] };
   if (m.includes('risk') || m.includes('risik')) return { text: 'Five risks were rated. Qualification failure (R1) and quality divergence (R4) rate high. Both fall back to Supplier A volume under a contract extension.', cites: [4, 8] };
   if (m.includes('cost') || m.includes('price') || m.includes('premium') || m.includes('kosten') || m.includes('preis') || m.includes('prämie')) return { text: 'Option 2 costs €69.6 per kWh against €69.0 for single sourcing, a premium of €0.6 per kWh or about €19M per year at 32 GWh.', cites: [1, 2, 3] };
@@ -272,7 +280,7 @@ export function buildSlides(sections, ctx) {
 // ------------------------------- Versions ----------------------------------
 export const VERSION_HISTORY = [
   {
-    id: 'v1', status: 'Presented', date: '05.11.2026', committee: 'FAKOM', by: 'Katrin Weber',
+    id: 'v1', status: 'Presented', date: '05.11.2026', committee: 'Technical Development Committee', by: 'Katrin Weber',
     feedback: [
       { text: 'Show a cost sensitivity for different volume splits', where: 'Options and cost' },
       { text: 'Add Supplier B capacity beyond 2027', where: 'Supplier landscape' },
@@ -300,7 +308,7 @@ export const DESIGN_NOTES = {
     title: 'Brief: speak first, correct later',
     points: [
       'Voice first. A spoken brief takes 30 seconds. The assistant fills topic, committee, date and template while you talk; you only correct.',
-      'No interview. Three optional questions, one tap each, that refer to what it found (“I saw last year’s FAKOM report”). Skipping costs nothing.',
+      'No interview. Three optional questions, one tap each, that refer to what it found (“I saw last year’s committee report”). Skipping costs nothing.',
       'Brief strength shows what more input buys, and never blocks. People like to see progress and keep control.',
       'Material shows what was extracted (charts, tables, slides), so effort is visible before analysis starts.',
     ],

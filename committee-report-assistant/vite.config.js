@@ -6,4 +6,5 @@ import { viteSingleFile } from 'vite-plugin-singlefile';
 export default defineConfig({
   plugins: [react(), viteSingleFile()],
   base: './',
+  assetsInclude: ['**/*.pptx'], // the sample PowerPoint files of the demo are embedded as data
 });
