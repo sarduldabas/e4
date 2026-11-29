@@ -13,7 +13,7 @@ from .media import dims, jpeg_of
 from .model import Chunk, Image, Options, Parsed, Table, VisionTask
 from .text import CHUNK_CHARS, clean, garbled_ratio, split
 
-TEXT_KINDS = {"txt", "md", "csv", "json", "xml", "html", "htm", "log", "tsv"}
+TEXT_KINDS = {"txt", "md", "csv", "json", "xml", "html", "htm", "log", "tsv", "vtt", "srt", "yaml", "yml", "rst", "ini"}
 IMAGE_KINDS = {"png", "jpg", "jpeg", "gif", "bmp", "webp", "tif", "tiff"}
 OFFICE_KINDS = {"docx", "pptx", "xlsx"}
 SUPPORTED = TEXT_KINDS | IMAGE_KINDS | OFFICE_KINDS | set(office.LEGACY) | {"pdf", "eml", "msg", "zip"}

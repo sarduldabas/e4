@@ -31,6 +31,31 @@ CATALOG = {
             "query_style": "3-10 words with entity, metric and year, or one precise question"},
 }
 _WORD = re.compile(r"[^\W_]{3,}")
+_URL = re.compile(r"https?://[^\s<>\"'\])]+", re.I)
+_LOGIN = re.compile(r"/(?:login|logon|signin|sign-in|sso|saml\d*|oauth\d*|authorize|auth)(?:[/?.#]|$)|login\.microsoftonline|accounts\.google|\.okta\.com|adfs", re.I)
+
+
+def urls_in(*texts: str, limit: int = 20) -> list[str]:
+    """The links the author pasted into the description (or said) instead of the links box, in order, without duplicates."""
+    out: list[str] = []
+    for t in texts:
+        for m in _URL.findall(t or ""):
+            u = m.rstrip(".,;:!?")
+            if u not in out:
+                out.append(u)
+    return out[:limit]
+
+
+def looks_like_sign_in(final_url: str, status: int, content_type: str, body: bytes) -> bool:
+    """A page that is a login form and not the page asked for: an error status, a redirect to a sign-in address, or a short page with a password field."""
+    if status in (401, 403):
+        return True
+    if "html" not in content_type:
+        return False
+    if _LOGIN.search(final_url):
+        return True
+    head = body[:60000].decode("utf-8", "ignore").lower()
+    return 'type="password"' in head and len(re.sub(r"<[^>]+>", " ", head).split()) < 400
 
 
 def words(text: str) -> set[str]:
@@ -116,11 +141,14 @@ class WebFetcher:
 
         self._check(url)
         r = httpx.get(url, timeout=max(self.timeout, 30.0), follow_redirects=True, headers={"User-Agent": "COE4-Committee-Assistant/0.1"})
+        ctype = r.headers.get("content-type", "").split(";")[0].strip().lower()
+        if looks_like_sign_in(str(r.url), r.status_code, ctype, r.content):
+            from .atlassian import NeedsSignIn
+            raise NeedsSignIn("The page is behind a sign-in, so only the login page came back. Export it as PDF or Word and upload that, or paste its text into the description.")
         r.raise_for_status()
         self._check(str(r.url))  # a redirect must not lead to an internal address
         if len(r.content) > max_bytes:
             raise ValueError("document too large")
-        ctype = r.headers.get("content-type", "").split(";")[0].strip().lower()
         name = Path(urlparse(str(r.url)).path).name or "seite"
         ext = {"application/pdf": ".pdf", "text/html": ".html", "application/xhtml+xml": ".html"}.get(ctype)
         if ext and not name.lower().endswith(ext):

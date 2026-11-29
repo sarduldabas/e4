@@ -12,7 +12,7 @@ import json
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
-from ..core.connectors import CATALOG, KINDS
+from ..core.connectors import CATALOG, KINDS, urls_in
 from ..core.ingest.model import Image
 from ..models import Evidence, FileRow, Source
 from .ctx import Context, get_report, log_event, outline, set_state
@@ -26,7 +26,13 @@ MAX_WEB_PAGES = 14  # cited pages that are fetched and read in full, over all se
 CAP_BY_KIND = {"search": 0.6, "page": 0.7}  # confidence ceiling of evidence from a search briefing / a fetched page
 
 
+def _is_atlassian(ctx: Context, src: Source) -> bool:
+    return bool(src.ref and src.ref.startswith("http") and getattr(ctx, "atlassian", None) and ctx.atlassian.matches(src.ref))
+
+
 def _read_source(ctx: Context, src: Source) -> tuple[str, bytes]:
+    if _is_atlassian(ctx, src):  # an internal wiki page or ticket: through the product's REST interface with the author's token
+        return ctx.atlassian.fetch(src.ref)
     if src.kind == "web":
         return ctx.web.fetch_document(src.ref)
     if src.file_id:
@@ -136,9 +142,11 @@ class _Round:
                 if ref not in self.known_refs:
                     s.add(Source(report_id=self.rid, kind="files", title=f.name.rsplit(".", 1)[0], ref=ref, file_id=f.id, status="candidate"))
                     self.known_refs.add(ref)
+            at = getattr(self.ctx, "atlassian", None)
             for url in links:
-                if self.ctx.settings.allow_web and url not in self.known_refs:
-                    s.add(Source(report_id=self.rid, kind="web", title=url[:120], ref=url, status="candidate"))
+                prod = at.product(url) if at else None
+                if (self.ctx.settings.allow_web or prod) and url not in self.known_refs:
+                    s.add(Source(report_id=self.rid, kind=prod or "web", title=url[:120], ref=url, status="candidate"))
                     self.known_refs.add(url)
 
     # ------------------------------------------------------------------ screen, read, extract
@@ -158,7 +166,7 @@ class _Round:
         with ctx.db.session() as s:
             for src in s.query(Source).filter_by(report_id=rid, status="candidate").all():
                 d = decisions.get(src.id)
-                mine = bool(src.file_id) or src.kind == "web"  # what the user attached or named is always read
+                mine = bool(src.file_id) or src.kind == "web" or src.ref.startswith("http")  # what the user attached or named is always read
                 if d:
                     src.relevance, src.section_keys, src.reason, src.duplicate_of = d["relevance"], d["section_keys"], d["reason"], d["duplicate_of"]
                 src.status = "selected" if (mine or (d and d["include"])) else "rejected"
@@ -194,7 +202,7 @@ class _Round:
             except Exception as e:  # noqa: BLE001  one unreadable file must not stop the run
                 with ctx.db.session() as s:
                     src = s.get(Source, sid)
-                    src.status, src.error = "failed", f"{e.__class__.__name__}: {e}"[:280]
+                    src.status, src.error = "failed", (str(e) if e.__class__.__name__ == "NeedsSignIn" else f"{e.__class__.__name__}: {e}")[:280]
                     src.info = {"status": "failed", "warnings": [str(e)[:200]]}
                     log_event(s, rid, "source_failed", source=src.title, error=str(e)[:200])
             self.prog.sub("sources", n, len(todo))
@@ -355,6 +363,7 @@ def run_collect(ctx: Context, rid: str, prog: Progress, only: list[str] | None =
         base = {"lang": r.lang, "topic": r.topic or r.title}
         sections = [{"key": o.key, "title": o.title, "purpose": o.purpose, "required_inputs": o.required_inputs} for o in secs]
         links = list(r.links or [])
+        links += [u for u in urls_in(r.description, r.topic, r.decision_requested) if u not in links]  # links pasted into the description count too
         web_ok = r.use_web is not False  # web research is on unless the author switched it off
         lang = r.lang
         info = {"description": r.description or "", "decision": r.decision_requested or "",

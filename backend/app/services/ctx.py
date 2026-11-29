@@ -56,6 +56,7 @@ class Context:
     settings: Settings
     connectors: dict[str, LocalFolderConnector] = field(default_factory=dict)
     web: WebFetcher | None = None
+    atlassian: object = None  # AtlassianClient: Confluence and Jira links of the brief
 
     @classmethod
     def build(cls, db, store, runner, jobs, settings) -> "Context":
@@ -63,7 +64,8 @@ class Context:
         conns = {k: LocalFolderConnector(k, root / k) for k in KINDS}
         for k in KINDS:
             conns[k].root.mkdir(parents=True, exist_ok=True)
-        return cls(db, store, runner, jobs, settings, conns, WebFetcher(settings.allow_web))
+        from ..core.atlassian import AtlassianClient
+        return cls(db, store, runner, jobs, settings, conns, WebFetcher(settings.allow_web), AtlassianClient())
 
 
 def get_report(s: Session, rid: str) -> Report:

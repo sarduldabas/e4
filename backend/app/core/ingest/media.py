@@ -92,9 +92,22 @@ def read_text(data: bytes, kind: str = "txt") -> Parsed:
             t = json.dumps(json.loads(t), ensure_ascii=False, indent=1)
         except ValueError:
             pass
+    if kind in ("vtt", "srt"):  # meeting transcripts (Teams, Zoom): the words and who said them, without cue numbers and time codes
+        t = _transcript(t)
     p = Parsed(kind)
     p.chunks = split("Text", t)
     return p
+
+
+def _transcript(text: str) -> str:
+    out: list[str] = []
+    for line in text.splitlines():
+        s = line.strip()
+        if not s or s.upper().startswith(("WEBVTT", "NOTE", "KIND:", "LANGUAGE:")) or s.isdigit() or re.match(r"^[\d:.,]+\s*-->\s*[\d:.,]+", s):
+            continue
+        s = re.sub(r"</?v(?:\s+([^>]+))?>", lambda m: (m.group(1) + ": ") if m.group(1) else "", s)  # <v Name>text</v> -> Name: text
+        out.append(re.sub(r"<[^>]+>", "", s))
+    return "\n".join(out)
 
 
 def read_csv(data: bytes) -> Parsed:
