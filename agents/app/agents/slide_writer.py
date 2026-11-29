@@ -36,6 +36,7 @@ class SlideSection(BaseModel):
     charts: list[ChartSpec] = Field(default_factory=list)
     assets: list[SlideAsset] = Field(default_factory=list)
     open_points: list[str] = Field(default_factory=list)
+    reference_charts: list[dict] = Field(default_factory=list)  # charts the previous report showed for this section (its numbers are allowed on a slide, as "previous report")
 
 
 class Storyline(BaseModel):
@@ -91,7 +92,7 @@ For each slide ("storyline.slides" slides; fewer only if the content is thin) re
   development over time -> chart "line"; two-sided (pros/cons, risks/measures) -> "two-column"; only qualitative statements -> "bullets" (avoid when numbers exist).
   Do not repeat a layout on consecutive slides if another one fits as well.
 - Show numbers visually: key figures (kpis) for the 2-4 numbers the message rests on, a chart for any comparison or development of 2-12 comparable values, a table for
-  option-by-criterion comparisons. Take values ONLY from "numbers" (use their "text" as written), from the offered "charts" and from the claims. Never compute, round,
+  option-by-criterion comparisons. Take values ONLY from "numbers" (use their "text" as written), from the offered "charts", from "section.reference_charts" and from the claims. Never compute, round,
   convert or invent a figure. A table or chart row you cannot fill from the request is left out.
 - Bullets: at most 5 per slide, at most 22 words each, each tied to claim ids; state the reading of the numbers ("so what"), not a repetition of the visual.
 - The section has a plan: "storyline.lead" is the message its slides must land (the first slide's title says it), "storyline.visual" is what should carry it, "storyline.challenges"
@@ -102,6 +103,13 @@ For each slide ("storyline.slides" slides; fewer only if the content is thin) re
   qualify and the section has slides to spare, give each its own slide. Never use a picture as decoration, a picture of a chart whose numbers are offered as a native chart, or a
   picture whose description does not fit the slide. A picture with "pinned": true was chosen by the author: place it whatever you think of it, on the slide it fits best (layouts
   image-text, text-image, image-narrow for portrait pictures, image-wide for very wide ones with 2-3 short bullets, image-callout, image-full). A table asset becomes a table block (header and rows as given). If no picture fits, use none.
+- REFERENCE CHARTS: "section.reference_charts" are charts the previous report showed for this section. The committee expects to see this development again. If "charts" already has a chart
+  of the same subject, use that (it carries the new numbers); otherwise draw the reference chart (same type, unit and labels) and put "Stand Vorbericht" / "as of previous report" in its
+  title, so nobody reads old figures as new ones. Cite the claim that discusses the subject, or the section's first claim. Give a reference chart its own slide or the chart slot of the
+  section's first slide; never leave one out silently.
+- NO FIXED RECIPE: let the content decide the form. Not every section needs key figures, a chart and three bullets. A decision logic can be a table, a sequence a timeline-like table, a
+  risk a two-column slide, one decisive figure a single large key figure with two bullets, qualitative findings a plain text slide with a sharp title. Look at "storyline.previous_visuals" and
+  at your earlier slides in this section and change the form when the message changes.
 - "notes": speaker notes in 3-5 sentences: what to say beyond the slide, the caveats and the open points of the section, from the claims only.
 - Every block cites claim_ids/calc_ids that support it. Use all important approved claims across the slides; do not add statements.
 If "instruction" is given, revise "previous_slides" accordingly. If "issues" are given, fix exactly those (a number not found in the ledger must be removed or replaced by one from "numbers").
@@ -122,6 +130,12 @@ If "instruction" is given, revise "previous_slides" accordingly. If "issues" are
             blocks: list[Block] = []
             bullets = Block(slot="bullets", type="bullets", items=[{"text": clip(c.text, 200), "claim_ids": [c.id]} for c in g])
             chart = s.charts[0] if n == 0 and s.charts else None
+            ref = s.reference_charts[0] if n == 0 and not chart and s.reference_charts else None
+            if ref and ref.get("labels") and ref.get("series"):
+                label = pick(lang, " – Stand Vorbericht", " – as of previous report")
+                chart = ChartSpec(id="ref", type=ref.get("type") if ref.get("type") in ("bar", "line", "column", "donut", "stacked") else "column", title=clip(str(ref.get("title") or ""), 90) + label,
+                                  unit=ref.get("unit") or None, labels=[str(x) for x in ref["labels"]], values=[float(v) for v in (ref["series"][0].get("values") or []) if v is not None][: len(ref["labels"])],
+                                  claim_ids=[c.id for c in g[:1]])
             table = next((a for a in s.assets if a.kind == "table" and a.table), None) if n == 0 and not chart else None
             pic = images[0] if images and ((n == 0 and not chart and not table) or (n == 1 and images)) else None
             if pic:

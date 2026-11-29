@@ -22,6 +22,52 @@ def make_template() -> bytes:
     return out.getvalue()
 
 
+def _png(color: tuple[int, int, int], size: tuple[int, int] = (640, 360)) -> bytes:
+    from PIL import Image
+    buf = io.BytesIO()
+    Image.new("RGB", size, color).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def make_branded_deck(chart: bool = False) -> bytes:
+    """A deck with a look of its own: a cover with a big picture and a "Vertraulich" label, and on every content slide a logo, a coloured band and a footer text.
+    With chart=True the second content slide holds a PowerPoint chart (a previous report)."""
+    from pptx import Presentation
+    from pptx.chart.data import CategoryChartData
+    from pptx.dml.color import RGBColor
+    from pptx.enum.chart import XL_CHART_TYPE
+    from pptx.enum.shapes import MSO_SHAPE
+    from pptx.util import Emu, Inches
+
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Emu(12192000), Emu(6858000)
+    cover = prs.slides.add_slide(prs.slide_layouts[0])
+    cover.shapes.title.text = "Alter Berichtstitel"
+    cover.placeholders[1].text = "Alter Untertitel"
+    cover.shapes.add_picture(io.BytesIO(_png((190, 20, 30), (800, 450))), Inches(6.5), Inches(1.2), Inches(6), Inches(3.4))  # the red car
+    lab = cover.shapes.add_textbox(Inches(0.5), Inches(6.8), Inches(3), Inches(0.4))
+    lab.text_frame.text = "Vertraulich"
+    logo = _png((0, 128, 117), (200, 80))
+    for i, t in enumerate(["Hintergrund und Umfang", "Kostenentwicklung", "Risiken"]):
+        sl = prs.slides.add_slide(prs.slide_layouts[1])
+        sl.shapes.title.text = t
+        sl.placeholders[1].text = "Text des Vorberichts " + t
+        sl.shapes.add_picture(io.BytesIO(logo), Inches(11.4), Inches(0.2), Inches(1.5), Inches(0.6))
+        band = sl.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, Inches(7.3), prs.slide_width, Inches(0.2))
+        band.fill.solid()
+        band.fill.fore_color.rgb = RGBColor(0, 128, 117)
+        ft = sl.shapes.add_textbox(Inches(0.5), Inches(6.9), Inches(5), Inches(0.3))
+        ft.text_frame.text = "VW Group Digital Solutions"
+        if chart and i == 1:
+            cd = CategoryChartData()
+            cd.categories = ["2023", "2024", "2025"]
+            cd.add_series("Kosten", (12.0, 14.5, 17.2))
+            sl.shapes.add_chart(XL_CHART_TYPE.COLUMN_CLUSTERED, Inches(1), Inches(1.6), Inches(7), Inches(4.5), cd)
+    out = io.BytesIO()
+    prs.save(out)
+    return out.getvalue()
+
+
 def make_offer_docx() -> bytes:
     import docx
     d = docx.Document()

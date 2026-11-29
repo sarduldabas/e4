@@ -108,7 +108,8 @@ For each picture choose ONE of its "options" (the backend has checked that the t
 - "beside_text": the picture goes onto an existing slide and shares it with that slide's text (the text is moved as it is). Prefer this when the slide is about what the
   picture shows: compare the picture's description and caption with the slide titles and claims. Do not put a picture on a slide it has nothing to do with.
 - "new_slide": the picture gets a slide of its own after the section's slides. Use this when no existing slide fits, when the picture is a large diagram or screenshot that
-  needs the room, or when the slide that fits has too much text. Then write a short "title" that says what the picture shows or proves (no numbers that are not in the claims),
+  needs the room, or when the slide that fits has too much text. Then write a short "title" that says what the picture proves or means for the section's message (a statement, e.g. "Die Anlage steht bereits in Wolfsburg"), never only what is on it
+  ("red car", "diagram", "screenshot"), and never the file name or the alt text; no numbers that are not in the claims,
   and pick up to 3 "claim_ids" from the section's claims that the picture illustrates (they appear beside the picture).
 
 Layout and look:
@@ -149,9 +150,12 @@ Answer for every picture; "option" must be one of the ids offered for it."""
             last_side = best.side
             title, ids = "", []
             if best.action == "new_slide":
-                title = clip(pic.caption or pic.description or inp.section_title, 120)
                 ranked = sorted(inp.claims, key=lambda c: -overlap(want, tokens(c.text)))
                 ids = [c.id for c in ranked if overlap(want, tokens(c.text)) > 0][:3] or [c.id for c in inp.claims[:2]]
+                lead = next((c.text for c in inp.claims if c.id in ids), "")
+                cap = clip(pic.caption or pic.description, 70)
+                # a title says what the picture means for the section, never only what is on it ("red Volkswagen car")
+                title = clip(lead, 120) if lead else clip(f"{inp.section_title}: {cap}" if cap else inp.section_title, 120)
             out.append(Placement(asset_id=pic.asset_id, option=best.option, crop=Crop(**pic.suggested_crop) if pic.suggested_crop else None, caption=clip(pic.caption or pic.description, 110),
                                  title=title, claim_ids=ids, reason=""))
         return PlacerOutput(placements=out)

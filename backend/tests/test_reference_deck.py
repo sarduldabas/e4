@@ -1,0 +1,138 @@
+"""The deck is built inside the committee's template, or inside the previous report when there is no template; only without both it has its own design."""
+import io
+import sys
+from pathlib import Path
+
+from pptx import Presentation
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "e2e"))
+from make_samples import make_branded_deck  # noqa: E402
+
+from app.core.ingest.office import read_pptx  # noqa: E402
+from app.core.slides import normalise  # noqa: E402
+from app.core.slides.render_pptx import build_pptx  # noqa: E402
+from app.core.slides.theme import theme_of  # noqa: E402
+
+
+def _specs():
+    title = normalise({"kind": "title", "title": "Neuer Bericht", "subtitle": "FAKOM · 2026"}, "de")[0]
+    a = normalise({"layout": "bullets", "title": "Die Kosten steigen um 4 Prozent", "blocks": [{"slot": "bullets", "type": "bullets", "items": [{"text": "Erster Punkt", "claim_ids": []}]}]}, "de")[0]
+    b = normalise({"layout": "bullets", "title": "Zweite Folie", "blocks": [{"slot": "bullets", "type": "bullets", "items": [{"text": "Zweiter Punkt", "claim_ids": []}]}]}, "de")[0]
+    return [title, a, b]
+
+
+def _pics(slide):
+    return [sh for sh in slide.shapes if sh.shape_type == 13]
+
+
+def _texts(slide):
+    return [sh.text_frame.text for sh in slide.shapes if sh.has_text_frame]
+
+
+def test_cover_of_the_reference_stays_with_its_picture_and_texts():
+    out = Presentation(io.BytesIO(build_pptx(_specs(), template=make_branded_deck())))
+    cover = out.slides[0]
+    assert len(_pics(cover)) == 1  # the red car is still there
+    texts = _texts(cover)
+    assert "Neuer Bericht" in texts and "FAKOM · 2026" in texts and "Vertraulich" in texts
+    assert "Alter Berichtstitel" not in texts and "Alter Untertitel" not in texts
+    assert len(out.slides) == 3  # the other slides of the reference are gone, the cover is not duplicated
+
+
+def test_content_slides_keep_logo_band_and_footer_of_the_reference():
+    out = Presentation(io.BytesIO(build_pptx(_specs(), template=make_branded_deck())))
+    for sl in list(out.slides)[1:]:
+        assert sl.slide_layout.name == "Title and Content"  # the layout the reference's own content slides use
+        assert len(_pics(sl)) == 1  # the logo
+        assert any(sh.shape_type == 1 and sh.height < 400000 for sh in sl.shapes)  # the coloured band
+        assert "VW Group Digital Solutions" in _texts(sl)
+        assert len({sh.shape_id for sh in sl.shapes}) == len(list(sl.shapes))  # no clashing shape ids
+
+
+def test_the_reference_footer_is_not_overdrawn_by_our_own():
+    out = Presentation(io.BytesIO(build_pptx(_specs(), template=make_branded_deck())))
+    assert not any(sh.shape_type == 9 for sh in list(out.slides)[1].shapes)  # no connector line of our footer
+
+
+def test_title_of_a_template_slide_is_not_forced_to_our_size():
+    out = Presentation(io.BytesIO(build_pptx(_specs(), template=make_branded_deck())))
+    sl = list(out.slides)[1]
+    assert sl.shapes.title.top == sl.slide_layout.placeholders[0].top  # it stays where the template has it
+
+
+def test_own_design_uses_the_vw_colours():
+    th = theme_of(None)
+    assert th["colors"]["accent"] == "#008075" and th["colors"]["primary"] == "#002733" and th["palette"][0] == "#008075"
+    assert "#00B0F0" not in str(th)
+    out = Presentation(io.BytesIO(build_pptx(_specs(), template=None)))
+    assert len(out.slides) == 3
+
+
+def test_a_deck_is_built_from_a_previous_report_like_from_a_template():
+    out = Presentation(io.BytesIO(build_pptx(_specs(), template=make_branded_deck(chart=True))))
+    assert len(_pics(out.slides[0])) == 1 and len(out.slides) == 3
+    assert not any(getattr(sh, "has_chart", False) and sh.has_chart for sl in out.slides for sh in sl.shapes)  # the old chart is not carried over as it is
+
+
+def test_cover_picture_and_repeating_logos_are_not_material():
+    p = read_pptx(make_branded_deck(chart=True))
+    assert p.images == []  # the car on the cover and the logo on every slide are the look of the deck
+    assert len(p.charts) == 1 and p.stats["template_art"] == 4
+
+
+# ---------------------------------------------------------------------------------------------- the whole workflow
+import pytest  # noqa: E402
+
+from app.models import Asset  # noqa: E402
+from make_samples import write_all  # noqa: E402
+
+
+def _case(make_client, tmp_path, with_template: bool, with_previous: bool):
+    c = make_client()
+    files = write_all(tmp_path / "samples")
+    rid = c.post("/api/v1/reports", json={"title": "Dual Sourcing", "committee_id": "fakom"}).json()["id"]
+    c.put(f"/api/v1/reports/{rid}/case", json={"topic": "Dual Sourcing für Hochvolt-Batteriezellen", "decision_requested": "Freigabe von Option A"})
+    sent = [(n, "source", files[n].read_bytes()) for n in ("Angebote_Batteriezellen.docx", "Kostenmodell_Dual_Sourcing.xlsx", "Risiken_Dual_Sourcing.md", "Projektplan_Dual_Sourcing.txt")]
+    if with_template:
+        sent.append(("template.pptx", "template", make_branded_deck()))
+    if with_previous:
+        sent.append(("Vorbericht.pptx", "prior_report", make_branded_deck(chart=True)))
+    for name, role, data in sent:
+        assert c.post(f"/api/v1/reports/{rid}/files", files={"file": (name, data)}, data={"role": role}).status_code == 201
+    base = f"/api/v1/reports/{rid}"
+    c.post(f"{base}/outline/propose")
+    assert c.get(f"{base}/jobs/{c.post(f'{base}/outline/approve').json()['job_id']}").json()["status"] == "done"
+    return c, rid, base
+
+
+@pytest.mark.parametrize("with_template,with_previous,basis", [(False, True, "previous"), (True, True, "template"), (False, False, "own")])
+def test_the_deck_follows_template_then_previous_report_then_own_design(make_client, tmp_path, with_template, with_previous, basis):
+    c, rid, base = _case(make_client, tmp_path, with_template, with_previous)
+    deck = c.get(f"{base}/deck").json()
+    assert deck["design"]["basis"] == basis
+    out = Presentation(io.BytesIO(c.get(f"{base}/deck/download").content))
+    first = out.slides[0]
+    if basis == "own":
+        assert not _pics(first)
+    else:
+        assert len(_pics(first)) == 1 and "Vertraulich" in _texts(first)  # the cover of the reference, its picture and label kept
+    if with_previous:
+        with c.app.state.db.session() as s:
+            imgs = s.query(Asset).filter_by(report_id=rid, kind="image").all()
+            assert not [a for a in imgs if a.width == 800]  # the red picture of the cover never reached the library
+
+
+def test_charts_of_the_previous_report_are_handed_to_the_section_they_belong_to(make_client, tmp_path):
+    from app.services import assets as assets_svc
+    from app.services.ctx import outline
+
+    c, rid, base = _case(make_client, tmp_path, False, True)
+    with c.app.state.db.session() as s:
+        secs = [(o.key, o.title, o.purpose or "", o.basis or "") for o in outline(s, rid)]
+        got = assets_svc.reference_charts(s, rid, secs)
+        print({k: [x["title"] or x["labels"] for x in v] for k, v in got.items()}, [x[3] for x in secs])
+        charts = [a for a in s.query(Asset).filter_by(report_id=rid, kind="chart").all()]
+    assert len(charts) == 1
+    assert sum(len(v) for v in got.values()) == 1, got  # the one chart of the previous report belongs to some section
+    item = next(iter(got.values()))[0]
+    assert item["labels"] == ["2023", "2024", "2025"] and item["series"][0]["values"] == [12.0, 14.5, 17.2]

@@ -237,6 +237,42 @@ def slide_assets(s, rid: str, section_key: str) -> list[Asset]:
     return out
 
 
+# --------------------------------------------------------------------------- charts of the previous report
+_BASIS_SLIDE = re.compile(r"(?:vorbericht|previous report)[^;+]*?(?:folie|slide)\s*(\d+)", re.I)
+
+
+def reference_charts(s, rid: str, sections: list[tuple[str, str, str, str]], per_section: int = 3) -> dict[str, list[dict]]:
+    """The charts of the previous report, by the section they belong to. `sections` are (key, title, purpose, basis). A chart belongs to the section whose basis names its
+    slide ("Vorbericht, Folie 7"); a chart on a slide that no section names goes to the section with the most words in common. These charts were important enough for the
+    previous report: the new report shows the same development again, with the numbers of this period (the analyst and the slide writer are told so)."""
+    from ..models import FileRow
+
+    prev = {f.id for f in s.query(FileRow).filter_by(report_id=rid, role="prior_report").all()}
+    if not prev:
+        return {}
+    src_ids = {x.id for x in s.query(Source).filter_by(report_id=rid).all() if x.file_id in prev}
+    charts = [a for a in s.query(Asset).filter_by(report_id=rid, kind="chart").order_by(Asset.id).all() if a.source_id in src_ids and a.chart and a.user_choice != "skip"]
+    named = {k: {int(n) for n in _BASIS_SLIDE.findall(basis or "")} for k, _, _, basis in sections}
+    words = {k: _words(f"{t} {p} {b}") for k, t, p, b in sections}
+    out: dict[str, list[dict]] = {}
+    for a in charts:
+        m = re.search(r"Folie (\d+)", a.locator or "")
+        n = int(m.group(1)) if m else None
+        key = next((k for k, ns in named.items() if n is not None and n in ns), None)
+        if key is None and any(n in ns for ns in named.values()) is False:
+            cw = _words(f"{a.caption} {a.context}")
+            best = max(words, key=lambda k: len(words[k] & cw), default=None)
+            key = best if best and len(words[best] & cw) >= 2 else None
+        if key is None:
+            continue
+        ch = a.chart or {}
+        item = {"asset_id": a.id, "title": ch.get("title") or a.caption or "", "type": ch.get("type") or "column", "unit": ch.get("unit") or "", "labels": list(ch.get("labels") or [])[:24],
+                "series": [{"name": x.get("name") or "", "values": list(x.get("values") or [])[:24]} for x in (ch.get("series") or [])[:3]], "slide": n}
+        if len(out.setdefault(key, [])) < per_section:
+            out[key].append(item)
+    return out
+
+
 # --------------------------------------------------------------------------- library (for the UI)
 def library(ctx: Context, rid: str) -> list[dict]:
     with ctx.db.session() as s:

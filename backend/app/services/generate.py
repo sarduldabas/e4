@@ -1,6 +1,7 @@
 """Stage 3: slides from approved claims, the PowerPoint file, versions and the 'changes since previous version' list."""
 from __future__ import annotations
 
+import re
 from concurrent.futures import ThreadPoolExecutor
 
 from ..core.slides import normalise, numbers_not_in, scrub
@@ -16,6 +17,36 @@ from .slides import Ledger, build_deck_file, finish, legacy, put
 
 def _t(lang: str, de: str, en: str) -> str:
     return de if lang == "de" else en
+
+
+_SUMMARY = re.compile(r"zusammenfassung|summary|management|executive|überblick|overview", re.I)
+_DECISION = re.compile(r"beschluss|decision|resolution|entscheidung|empfehlung|recommendation", re.I)
+
+
+def reference_flags(ctx: Context, rid: str) -> dict:
+    """How the template / previous report shapes the executive slides: structure = topic | template | previous | both, and whether it has a summary / decision slide of its own."""
+    from .outline import _mode_of, references_of
+
+    try:
+        refs = references_of(ctx, rid)
+    except Exception:  # noqa: BLE001  an unreadable reference is not a reason to stop the deck
+        return {"structure": "topic"}
+    titles = [str(u.get("title") or "") for r in refs for u in r.get("units", [])]
+    return {"structure": _mode_of(refs), "has_summary": any(_SUMMARY.search(t) for t in titles), "has_decision": any(_DECISION.search(t) for t in titles)}
+
+
+def chart_numbers(charts: list[dict]) -> list[float]:
+    """The values and numeric labels of the previous report's charts: exact figures from an uploaded document, shown as such ("Stand Vorbericht")."""
+    out: list[float] = []
+    for c in charts:
+        for ser in c.get("series", []):
+            out += [float(v) for v in ser.get("values", []) if isinstance(v, (int, float))]
+        for lab in c.get("labels", []):
+            try:
+                out.append(float(str(lab).replace(",", ".")))
+            except ValueError:
+                continue
+    return out
 
 
 def run_generate(ctx: Context, rid: str, prog: Progress, only: list[str] | None = None, instructions: dict[str, str] | None = None) -> None:
@@ -34,7 +65,8 @@ def run_generate(ctx: Context, rid: str, prog: Progress, only: list[str] | None 
         brief = r.analysis_brief
         srcs = {x.id: x.title for x in s.query(Source).filter_by(report_id=rid).all()}
         picked = {o.key: assets_svc.slide_assets(s, rid, o.key) for o in all_secs}
-        arch_in = {**base, "decision_requested": r.decision_requested or "", "description": r.description or "", "brief": frame_svc.case_brief(brief),
+        ref_charts = assets_svc.reference_charts(s, rid, [(o.key, o.title, o.purpose or "", o.basis or "") for o in all_secs])  # what the previous report showed, by section
+        arch_in = {**base, "decision_requested": r.decision_requested or "", "description": r.description or "", "brief": frame_svc.case_brief(brief), "reference": reference_flags(ctx, rid),
                    "sections": [{"key": o.key, "title": o.title, "headline": drafts[o.key].headline if drafts[o.key] else "", "claims": [claim_payload(c) for c in approved[o.key]],
                                  "open_points": drafts[o.key].open_points if drafts[o.key] else [], "role": frame_svc.frame_of(brief, o.key).get("role", ""),
                                  "visual": frame_svc.frame_of(brief, o.key).get("visual", ""), "has_images": any(a.kind == "image" for a in picked[o.key]),
@@ -51,9 +83,10 @@ def run_generate(ctx: Context, rid: str, prog: Progress, only: list[str] | None 
             assets = picked[o.key]
             prev = [x.spec for x in s.query(Slide).filter_by(report_id=rid, version_no=ver, section_key=o.key).order_by(Slide.position).all() if x.spec]
             work.append({"key": o.key, "title": o.title, "claims": claims, "numbers": section_numbers(claims, led.ev, led.calcs, lang),
-                         "allowed": allowed_numbers(claims, led.ev, led.calcs),
+                         "allowed": allowed_numbers(claims, led.ev, led.calcs) + chart_numbers(ref_charts.get(o.key, [])),
                          "payload": {**base, "section": {"key": o.key, "title": o.title, "layout": o.layout, "suggested_slides": o.suggested_slides, "headline": d.headline if d else "",
                                                          "claims": [claim_payload(c) for c in claims], "charts": d.charts if d else [], "open_points": d.open_points if d else [],
+                                                         "reference_charts": ref_charts.get(o.key, []),
                                                          "assets": [{"id": a.id, "kind": a.kind, "caption": a.caption, "table": a.table, "description": a.description or "", "role": a.role or "",
                                                                     "source": srcs.get(a.source_id, ""), "origin": a.origin or "", "pinned": a.user_choice == "use"} for a in assets]},
                                      "instruction": " ".join(x for x in ((instructions or {}).get(o.key), standing.get(o.key)) if x) or None,

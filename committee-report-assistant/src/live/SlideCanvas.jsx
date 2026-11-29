@@ -264,11 +264,11 @@ export default function SlideCanvas({ spec, layouts, theme, page, lang = 'de', r
     inner = (
       <>
         <div style={{ position: 'absolute', inset: 0, background: th.colors.primary }} />
-        <div style={{ position: 'absolute', left: 56, top: 250, width: 8, height: 190, background: th.colors.accent }} />
+        <div style={{ position: 'absolute', left: 56, top: 250, width: 8, height: 190, background: th.colors.accent_on_dark || th.colors.accent }} />
         <div style={{ position: 'absolute', left: 88, top: 240, width: 1100, height: 130, fontFamily: th.fonts.heading, fontWeight: 700, fontSize: (spec.title_size || 40) + 10, color: th.colors.on_primary, lineHeight: 1.1 }}>
           <Ed editable={editable} multiline value={spec.title} onCommit={editTitle} />
         </div>
-        <div style={{ position: 'absolute', left: 88, top: 392, width: 1100, height: 60, fontFamily: th.fonts.body, fontSize: 22, color: '#C9D6E6' }}>
+        <div style={{ position: 'absolute', left: 88, top: 392, width: 1100, height: 60, fontFamily: th.fonts.body, fontSize: 22, color: th.colors.on_primary_muted || '#E5E9EB' }}>
           <Ed editable={editable} value={spec.subtitle || ''} onCommit={editSubtitle} />
         </div>
       </>

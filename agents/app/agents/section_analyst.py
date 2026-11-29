@@ -50,6 +50,7 @@ class AnalystSection(BaseModel):
     analyses: list[str] = Field(default_factory=list)  # comparisons and calculations that make it insightful
     visual: str = ""  # comparison | trend | share | table | timeline | kpis | image | text
     challenges: list[str] = Field(default_factory=list)  # what a sceptical committee member will ask
+    reference_charts: list[dict] = Field(default_factory=list)  # charts the previous report had for this section: title, type, unit, labels, series, slide
 
 
 class CaseBrief(BaseModel):
@@ -207,6 +208,10 @@ deliver: "questions" (q1, q2 ...), "analyses", "visual", "challenges", "role". S
 - Test the working_answer against the evidence: if the evidence supports it, say so with the figures; if it contradicts or only partly supports it, say that plainly.
 - Prepare the "visual": for comparison, trend or share with two or more comparable numbers return a chart; for a table or timeline write claims that state each row.
 - Meet the "challenges": answer them in a claim where the evidence allows; otherwise name them in open_points.
+- "section.reference_charts" are charts the PREVIOUS report showed for this section: its authors thought them important, so the committee expects to see them again. Return a chart of
+  the same kind and subject (same type, same unit, comparable labels) for this report: extend the development by the new period, or compare the same items again, with values from the
+  new evidence. The old figures are in the evidence too (marked as coming from the previous report) and may serve as the earlier points of the line or the earlier bars. If the new
+  evidence has no figure for the new period, still return the chart with the old values only if the title says so ("Stand Vorbericht"), and add an open point naming what is missing. Never invent a value.
 - "answers": one entry per question id with status answered / partly / open, the claim ids that answer it and, if not fully answered, a "note" saying what is missing. Never mark a
   question answered without a claim that answers it.
 Issues without a "claim_id" are quality notes on the section as a whole (too few claims, no comparison, no figure in the headline, a question left unanswered, a missing chart):

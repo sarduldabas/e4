@@ -647,3 +647,61 @@ def test_placer_on_the_model_uses_its_choice_and_sends_the_picture_as_an_image()
     llm = Scripted({"placements": [{"asset_id": "a1", "option": "o2", "crop": {"x": 0.1, "y": 0.1, "w": 0.8, "h": 0.8}, "caption": "Kosten A und B", "reason": "passt zu den Risiken"}]})
     res = AgentRunner(llm).run(ag, inp)
     assert res.mode == "llm" and res.output.placements[0].option == "o2" and res.output.placements[0].crop.w == 0.8
+
+
+# ---------------------------------------------------------------------------------------------- observation 6: no fixed shape
+def _arch(**kw):
+    from app.agents.storyline_architect import ArchClaim, ArchSection, StorylineInput
+    secs = [ArchSection(key="a", title="Lage", headline="Die Kosten steigen", claims=[ArchClaim(id="k1", text="Die Kosten steigen um 4 Prozent.")]),
+            ArchSection(key="b", title="Risiken", headline="Zwei Risiken", claims=[ArchClaim(id="k2", text="Lieferengpass bei Zellen.", kind="risk")])]
+    return StorylineInput(sections=secs, **kw)
+
+
+def test_the_executive_slides_are_not_a_fixed_shape_and_can_be_left_out():
+    from app.agents.storyline_architect import StorylineArchitect
+    a = StorylineArchitect()
+    out = a.clean(_arch(), a.rules(_arch()))
+    assert out.decision is None  # no decision requested, no recommendation: no decision slide
+    assert out.summary is not None and out.summary.layout == "bullets"  # no figures, no decision: neither key figures nor a callout
+    out = a.clean(_arch(decision_requested="Freigabe von Option A"), a.rules(_arch(decision_requested="Freigabe von Option A")))
+    assert out.decision is not None and {b.type for b in out.summary.blocks} == {"bullets", "callout"}
+
+
+def test_a_template_without_summary_or_decision_slide_gets_none():
+    from app.agents.storyline_architect import StorylineArchitect, StorylineOutput
+    from app.agents.slides_common import Block, SlideSpecOut
+    a = StorylineArchitect()
+    inp = _arch(decision_requested="Freigabe", reference={"structure": "template", "has_summary": False, "has_decision": False})
+    assert a.rules(inp).summary is None and a.rules(inp).decision is None
+    model = StorylineOutput(summary=SlideSpecOut(layout="exec-summary", title="x", blocks=[Block(slot="bullets", type="bullets", items=[{"text": "t", "claim_ids": ["k1"]}])]))
+    assert a.clean(inp, model).summary is None
+    inp2 = _arch(decision_requested="Freigabe", reference={"structure": "previous", "has_summary": True, "has_decision": False})
+    assert a.rules(inp2).summary is not None and a.rules(inp2).decision is None
+
+
+def test_the_model_may_choose_the_layout_of_the_summary():
+    from app.agents.storyline_architect import StorylineArchitect, StorylineOutput
+    from app.agents.slides_common import Block, SlideSpecOut
+    a = StorylineArchitect()
+    model = StorylineOutput(summary=SlideSpecOut(layout="table", title="Option A gewinnt", blocks=[Block(slot="table", type="table", header=["Option", "Kosten"], rows=[["A", "12"]], claim_ids=["k1"])]))
+    assert a.clean(_arch(), model).summary.layout == "table"
+
+
+def test_a_chart_of_the_previous_report_comes_back_labelled_as_such():
+    from app.agents.section_analyst import Claim
+    sec = SlideSection(key="a", title="Kosten", claims=[Claim(id="k1", text="Die Kosten steigen.", kind="fact", evidence_ids=["e1"])],
+                       reference_charts=[{"title": "Kosten je Jahr", "type": "column", "unit": "Mio. €", "labels": ["2023", "2024"], "series": [{"name": "Kosten", "values": [12.0, 14.5]}]}])
+    out = SlideWriter().rules(SlideWriterInput(section=sec))
+    ch = next(b for s in out.slides for b in s.blocks if b.type == "chart")
+    assert "Vorbericht" in ch.chart["title"] and ch.chart["series"][0]["values"] == [12.0, 14.5]
+
+
+def test_a_picture_slide_gets_a_message_as_title_never_the_alt_text():
+    from app.agents.picture_placer import PicturePlacer
+    inp = _placer_in()
+    inp.pictures[0].caption, inp.pictures[0].description, inp.pictures[0].aspect = "red Volkswagen car", "red Volkswagen car", 1.5
+    inp.slides[0].title = "Termine"
+    pl = PicturePlacer().rules(inp).placements[0]
+    assert pl.option == "o3" and "red Volkswagen car" not in pl.title  # the title is a claim of the section, not what is on the picture
+    inp.claims = []
+    assert PicturePlacer().rules(inp).placements[0].title.startswith("Optionen und Kosten")

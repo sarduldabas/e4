@@ -27,9 +27,11 @@ API docs: http://localhost:8001/docs and http://localhost:8002/docs .
 | | Windows | macOS (or Linux) |
 |---|---|---|
 | Easiest | double-click `run.bat` (installs what is missing, starts, opens the browser) | double-click `run.command` in Finder, or `./run.command` (first time: `chmod +x run.command start-all.sh`) |
-| Install once | `.\start-all.ps1 -Install` | `./start-all.sh --install` |
+| Install once | `.\start-all.ps1 -Install` | `./setup.sh` (also done by `run.command`) |
 | Start | `.\start-all.ps1` (three windows) | `./start-all.sh` (one terminal, Ctrl+C stops all; logs in `.logs/`) |
-| Python / Node | `winget install Python.Python.3.12 OpenJS.NodeJS.LTS` | `brew install python@3.12 node` |
+| Python / Node | `winget install Python.Python.3.12 OpenJS.NodeJS.LTS` | installed by `./setup.sh` when missing |
+
+**Brand-new Mac:** open Terminal in this folder and run `chmod +x run.command setup.sh start-all.sh && ./run.command`. `setup.sh` checks and installs, in this order, the Apple command line tools (a window asks you to click Install), Homebrew (asks for your Mac password once), Python 3.12+, Node 20+, the Python and npm packages and `agents/.env`; then it tests that both services load. It is safe to run again; it never reinstalls what is there. Behind a VPN or proxy that blocks downloads it says so and names the manual installers.
 
 If PowerShell blocks the script: `powershell -NoProfile -ExecutionPolicy Bypass -File .\start-all.ps1`. Both start scripts free ports 5173, 8001 and 8002 first.
 If pip or npm cannot reach the package index (company network), set the proxy or internal index for pip/npm first.

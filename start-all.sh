@@ -1,13 +1,21 @@
 #!/usr/bin/env bash
 # Starts the three services on macOS (or Linux), no Docker needed. Same job as start-all.ps1 on Windows.
-#   ./start-all.sh --install     once: creates agents/.venv and backend/.venv, pip install, npm install
+#   ./start-all.sh --install     once: runs ./setup.sh, which checks and installs everything (Xcode tools, Homebrew, Python, Node, packages)
 #   ./start-all.sh               starts agents (8002), backend (8001) and front end (5173), opens the browser;
 #                                press Ctrl+C (or close the window) to stop all three
 #   ./start-all.sh --no-browser  same, without opening the browser
-# Needs Python 3.12+ and Node 20+ (on a Mac: brew install python@3.12 node).
+# Python 3.12+ and Node 20+ are installed by ./setup.sh when they are missing.
 set -u
 root="$(cd "$(dirname "$0")" && pwd)"
 logs="$root/.logs"
+
+load_brew() {   # a Terminal opened before Homebrew was installed does not know it yet
+  for b in /opt/homebrew/bin/brew /usr/local/bin/brew; do
+    [ -x "$b" ] && { eval "$("$b" shellenv)"; return 0; }
+  done
+  return 0
+}
+load_brew
 
 find_python() {
   for p in ${PYTHON:-} python3.13 python3.12 python3 python; do
@@ -24,23 +32,14 @@ free_ports() {   # stops whatever listens on our ports (an earlier start), safe 
   done
 }
 
-if [ "${1:-}" = "--install" ]; then
-  py=$(find_python) || { echo "Python 3.12 or newer was not found. Install it (brew install python@3.12) and try again."; exit 1; }
-  command -v npm >/dev/null 2>&1 || { echo "Node.js/npm was not found. Install Node 20+ (brew install node) and try again."; exit 1; }
-  for name in agents backend; do
-    dir="$root/$name"
-    [ -d "$dir/.venv" ] || "$py" -m venv "$dir/.venv" || exit 1
-    "$dir/.venv/bin/python" -m pip install -q -r "$dir/requirements.txt" || exit 1
-  done
-  (cd "$root/committee-report-assistant" && npm install) || exit 1
-  echo "Install done. Run ./start-all.sh to start."
-  exit 0
+if [ "${1:-}" = "--install" ] || [ "${1:-}" = "--setup" ]; then
+  exec "$root/setup.sh"   # checks and installs everything (Xcode tools, Homebrew, Python, Node, packages)
 fi
 
 for name in agents backend; do
-  [ -x "$root/$name/.venv/bin/python" ] || { echo "Not installed yet. Run ./start-all.sh --install first."; exit 1; }
+  [ -x "$root/$name/.venv/bin/python" ] || { echo "Not installed yet. Run ./setup.sh first."; exit 1; }
 done
-[ -d "$root/committee-report-assistant/node_modules" ] || { echo "Not installed yet. Run ./start-all.sh --install first."; exit 1; }
+[ -d "$root/committee-report-assistant/node_modules" ] || { echo "Not installed yet. Run ./setup.sh first."; exit 1; }
 
 free_ports
 mkdir -p "$logs"

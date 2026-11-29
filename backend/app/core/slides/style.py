@@ -104,6 +104,7 @@ def apply_style(theme: dict, style: dict | None) -> dict:
     th["fonts"].update(st.get("fonts", {}))
     th["fonts_set"] = sorted(st.get("fonts", {}))  # which fonts the author chose (they win over the template's)
     th["colors_set"] = sorted(st.get("colors", {}))
+    th["footer_set"] = sorted(st.get("footer", {}))  # what the author chose for the footer (otherwise a template keeps its own)
     th["footer"] = {"show": True, "source_line": True, "page_number": True, "text": "", **st.get("footer", {})}
     return th
 

@@ -216,7 +216,7 @@ function Editor({ rid, c, reload, layouts, lang, toast }) {
 
         <main className="canvas-col">
           <div className="canvas-bar">
-            <span className="tpl"><FileText size={14} /> {deck.template || t('Committee template')}</span>
+            <span className="tpl"><FileText size={14} /> {deck.design?.basis === 'previous' ? t('Look of previous report: {name}', { name: deck.design.name }) : deck.design?.basis === 'template' ? deck.design.name : t('Own design')}</span>
             <button className="btn quiet sm" onClick={() => setDrawer('sources')}><Layers size={14} /> {t('Material')}</button>
             <button className="btn quiet sm" onClick={() => setDrawer('add')}><Plus size={14} /> {t('Add material')}</button>
             <span className="grow" />

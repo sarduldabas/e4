@@ -545,6 +545,8 @@ export default {
  "Slides": "Folien",
  "Slide {n}": "Folie {n}",
  "Committee template": "Gremienvorlage",
+ "Look of previous report: {name}": "Aussehen des Vorberichts: {name}",
+ "Own design": "Eigenes Design",
  "Previous slide": "Vorherige Folie",
  "Slide {n} of {total}": "Folie {n} von {total}",
  "Next slide": "Nächste Folie",

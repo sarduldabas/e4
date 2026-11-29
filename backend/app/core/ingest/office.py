@@ -132,6 +132,42 @@ def read_docx(data: bytes, opts: Options | None = None) -> Parsed:
 
 
 # ------------------------------------------------------------------------------------------- pptx
+def _sha(sh) -> str:
+    import hashlib
+
+    try:
+        return hashlib.sha1(sh.image.blob).hexdigest()
+    except Exception:  # noqa: BLE001
+        return ""
+
+
+def _template_art(prs) -> dict[int, set[str]]:
+    """{slide number: picture hashes} of pictures that belong to the look of a deck: everything on a cover slide, and any picture that sits on three or more slides."""
+    from ..slides import reference
+
+    slides = list(prs.slides)
+    if not slides:
+        return {}
+    seen: dict[str, set[int]] = {}
+    for n, sl in enumerate(slides, 1):
+        for sh in _shapes(sl.shapes):
+            if sh.shape_type == 13 and (h := _sha(sh)):
+                seen.setdefault(h, set()).add(n)
+    art: dict[int, set[str]] = {}
+    for h, where in seen.items():
+        if len(where) >= 3 and len(slides) >= 3:
+            for n in where:
+                art.setdefault(n, set()).add(h)
+    try:
+        if reference.is_cover(slides[0], 0, reference._layout_is_title(slides[0].slide_layout)):
+            for sh in _shapes(slides[0].shapes):
+                if sh.shape_type == 13 and (h := _sha(sh)):
+                    art.setdefault(1, set()).add(h)
+    except Exception:  # noqa: BLE001
+        pass
+    return art
+
+
 def _shapes(shapes):
     for sh in shapes:
         if sh.shape_type == 6 and hasattr(sh, "shapes"):  # group
@@ -186,6 +222,8 @@ def read_pptx(data: bytes, opts: Options | None = None) -> Parsed:
     opts = opts or Options()
     prs = Presentation(io.BytesIO(data))
     p = Parsed("pptx", meta=_core(prs.core_properties))
+    art = _template_art(prs)
+    skipped = 0
     for n, slide in enumerate(prs.slides, 1):
         title = ""
         try:
@@ -212,6 +250,9 @@ def read_pptx(data: bytes, opts: Options | None = None) -> Parsed:
                 if obj:
                     p.charts.append(obj)
             if sh.shape_type == 13:
+                if _sha(sh) in art.get(n, set()):  # the cover picture and logos that repeat are the look of the deck, not material
+                    skipped += 1
+                    continue
                 try:
                     pics += 1
                     add_picture(p, sh.image.blob, sh.image.ext, f"Folie {n}", title, opts, hint=f"Folie {n}: {title}")
@@ -228,7 +269,7 @@ def read_pptx(data: bytes, opts: Options | None = None) -> Parsed:
             p.chunks += split(f"Folie {n}, Notizen", notes)
         if n == 1 and title:
             p.title = title
-    p.stats.update(slides=len(prs.slides))
+    p.stats.update(slides=len(prs.slides), template_art=skipped)
     return p
 
 

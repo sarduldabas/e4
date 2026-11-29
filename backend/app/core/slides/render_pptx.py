@@ -12,7 +12,7 @@ from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Emu, Pt
 
-from . import fit
+from . import fit, reference
 from .spec import layouts
 from .style import footer_parts, title_color
 from .theme import theme_of
@@ -25,16 +25,36 @@ def _rgb(h: str) -> RGBColor:
     return RGBColor.from_string(h.lstrip("#").upper())
 
 
+AREA = (56, 142, 1168, 516)  # where the slots of the layouts sit on the 1280 x 720 canvas: x, y, w, h
+
+
 class Canvas:
-    def __init__(self, prs):
+    def __init__(self, prs, region=None):
         self.W, self.H = prs.slide_width, prs.slide_height
         self.sx, self.sy = self.W / 1280, self.H / 720
+        self.reg = region  # where content goes on the template's slides (EMU); None: the default area
+        self.fscale = 1.0
+
+    def slot(self, b: dict) -> tuple[Emu, Emu, Emu, Emu]:
+        """A slot of a layout, fitted into the content area of the template's layout (the default canvas when there is no template)."""
+        if not self.reg:
+            return self.box(b)
+        rx, ry, rw, rh = self.reg
+        ax, ay, aw, ah = AREA
+        return (Emu(int(rx + (b["x"] - ax) / aw * rw)), Emu(int(ry + (b["y"] - ay) / ah * rh)), Emu(int(b["w"] / aw * rw)), Emu(int(b["h"] / ah * rh)))
+
+    def region_scale(self) -> float:
+        """How much smaller the content area is than the default one (text is made smaller by the same factor, never larger)."""
+        if not self.reg:
+            return 1.0
+        ax, ay, aw, ah = AREA
+        return max(0.6, min(1.0, (self.reg[2] / (aw * self.sx)) ** 0.5 * (self.reg[3] / (ah * self.sy)) ** 0.5))
 
     def box(self, b: dict) -> tuple[Emu, Emu, Emu, Emu]:
         return Emu(int(b["x"] * self.sx)), Emu(int(b["y"] * self.sy)), Emu(int(b["w"] * self.sx)), Emu(int(b["h"] * self.sy))
 
     def pt(self, size: float) -> Pt:
-        return Pt(size * self.sy / 9525 * 0.75)  # canvas px -> points (on the default 13.333 in wide slide 1 px = 0.75 pt)
+        return Pt(size * self.fscale * self.sy / 9525 * 0.75)  # canvas px -> points (on the default 13.333 in wide slide 1 px = 0.75 pt)
 
 
 def _frame(shape, *, margin=0.0, anchor=MSO_ANCHOR.TOP):
@@ -94,21 +114,28 @@ class Deck:
         self.lang = lang
         self.theme = theme_of(template, style)
         self.template = bool(template)
+        self.ref = reference.Reference()
+        self.cover_open = False
         if template:
-            self.prs = Presentation(io.BytesIO(template))
+            self.ref, self.prs = reference.of(template)
             ids = self.prs.slides._sldIdLst
-            for sld in list(ids):
+            for i, sld in enumerate(list(ids)):
+                if i == self.ref.cover:  # the cover of the reference stays: its pictures and texts are part of the look
+                    self.cover_open = True
+                    continue
                 self.prs.part.drop_rel(sld.rId)
                 ids.remove(sld)
         else:
             self.prs = Presentation()
             self.prs.slide_width, self.prs.slide_height = Emu(12192000), Emu(6858000)
-        self.cv = Canvas(self.prs)
+        self.cv = Canvas(self.prs, self.ref.region)
         self.c = self.theme["colors"]
         self.L = layouts()
         fs = self.theme.get("fonts_set", [])  # a font the author chose wins over the template's
         self.font_h = self.theme["fonts"]["heading"] if (not self.template or "heading" in fs) else None
         self.font_b = self.theme["fonts"]["body"] if (not self.template or "body" in fs) else None
+        self.has_ftr = any(f.kind == "edge" and f.ph == reference.PP_PLACEHOLDER.FOOTER for f in self.ref.furniture)
+        self.has_num = any(f.kind == "edge" and f.ph == reference.PP_PLACEHOLDER.SLIDE_NUMBER for f in self.ref.furniture)
         self.n = 0
 
     # ------------------------------------------------------------ layouts of the template
@@ -116,6 +143,10 @@ class Deck:
         ls = list(self.prs.slide_layouts)
         if not self.template:
             return ls[6] if len(ls) > 6 else ls[-1]  # blank
+        if kind == "content" and self.ref.layout:  # the layout the reference's own content slides use
+            for l in ls:
+                if l.name == self.ref.layout:
+                    return l
         def has(l, t):
             return any(str(p.placeholder_format.type).startswith(t) for p in l.placeholders)
         if kind == "title":
@@ -137,7 +168,21 @@ class Deck:
                 ph._element.getparent().remove(ph._element)
 
     # ------------------------------------------------------------ slides
+    def _kept_cover(self, spec: dict) -> None:
+        """The reference's own first slide, with its pictures and texts: only the title and the subtitle are replaced."""
+        sl = self.prs.slides[0]
+        t, sub = reference.cover_shapes(sl)
+        if t is not None:
+            reference.set_text(t, spec["title"])
+        if sub is not None and spec.get("subtitle"):
+            reference.set_text(sub, spec["subtitle"])
+        self._notes(sl, spec)
+        self.cover_open = False
+        self.n += 1
+
     def title_slide(self, spec: dict) -> None:
+        if self.cover_open:
+            return self._kept_cover(spec)
         sl = self.prs.slides.add_slide(self._layout("title"))
         cv, c = self.cv, self.c
         if self.template:
@@ -150,12 +195,12 @@ class Deck:
             self._clear_placeholders(sl, [p for p in [t] + subs if p is not None])
         else:
             _rect(sl, 0, 0, cv.W, cv.H, c["primary"])
-            _rect(sl, Emu(int(56 * cv.sx)), Emu(int(250 * cv.sy)), Emu(int(8 * cv.sx)), Emu(int(190 * cv.sy)), c["accent"])
+            _rect(sl, Emu(int(56 * cv.sx)), Emu(int(250 * cv.sy)), Emu(int(8 * cv.sx)), Emu(int(190 * cv.sy)), c.get("accent_on_dark", c["accent"]))
             tb = sl.shapes.add_textbox(Emu(int(88 * cv.sx)), Emu(int(240 * cv.sy)), Emu(int(1100 * cv.sx)), Emu(int(130 * cv.sy)))
             tf = _frame(tb, anchor=MSO_ANCHOR.TOP)
             _run(tf.paragraphs[0], spec["title"], size=spec.get("title_size", 40) + 10, color=c["on_primary"], bold=True, font=self.font_h, cv=cv)
             sb = sl.shapes.add_textbox(Emu(int(88 * cv.sx)), Emu(int(392 * cv.sy)), Emu(int(1100 * cv.sx)), Emu(int(60 * cv.sy)))
-            _run(_frame(sb).paragraphs[0], spec.get("subtitle", ""), size=22, color="#C9D6E6", font=self.font_b, cv=cv)
+            _run(_frame(sb).paragraphs[0], spec.get("subtitle", ""), size=22, color=c.get("on_primary_muted", "#E5E9EB"), font=self.font_b, cv=cv)
         self._notes(sl, spec)
         self.n += 1
 
@@ -167,13 +212,13 @@ class Deck:
         tx, ty, tw, th = cv.box(L["title_box"])
         t = sl.shapes.title
         if t is not None and self.template:
-            if t.top is None or t.top + (t.height or 0) > int(140 * cv.sy):
-                t.left, t.top, t.width, t.height = tx, ty, tw, th
             t.text = spec["title"]
             own = (spec.get("style") or {}).get("title_color") or ("title" in self.theme.get("colors_set", []) or "primary" in self.theme.get("colors_set", [])) and title_color(self.theme, spec)
+            size = self._title_size(t, spec["title"])
             for p in t.text_frame.paragraphs:
                 for r in p.runs:
-                    r.font.size = cv.pt(spec["title_size"])
+                    if size:
+                        r.font.size = cv.pt(size)
                     if own:
                         r.font.color.rgb = _rgb(own)
                     if self.font_h:
@@ -186,26 +231,70 @@ class Deck:
             tb = sl.shapes.add_textbox(Emu(int(76 * cv.sx)), ty, Emu(int(1148 * cv.sx)), th)
             tf = _frame(tb, anchor=MSO_ANCHOR.MIDDLE)
             _run(tf.paragraphs[0], spec["title"], size=spec["title_size"], color=title_color(self.theme, spec), bold=True, font=self.font_h, cv=cv)
+        if self.template:
+            reference.add_furniture(sl, self.ref)
         lay = L["layouts"][spec["layout"]]["slots"]
+        cv.fscale = cv.region_scale()
         for b in spec["blocks"]:
-            box = cv.box(lay[b["slot"]])
+            box = cv.slot(lay[b["slot"]])
             getattr(self, "_" + b["type"])(sl, b, box, lay[b["slot"]])
+        cv.fscale = 1.0
         self._footer(sl, spec)
         self._notes(sl, spec)
         self.n += 1
+
+    def _title_size(self, t, text: str) -> float | None:
+        """None when the template's own title size fits the long action title; else a smaller size (canvas px) at which it does."""
+        cv = self.cv
+        pt = self._inherited_pt(t) or 32.0
+        px = pt * 9525 / (0.75 * cv.sy)
+        w = ((t.width or 0) - 2 * 91440) / cv.sx
+        h = ((t.height or 0) - 2 * 45720) / cv.sy
+        if w <= 0 or h <= 0:
+            return None
+        size, floor = px, px * 0.62
+        while size > floor and fit.lines(text, size * 1.04, w) * size * 1.2 > h:
+            size *= 0.93
+        return None if size >= px else max(size, floor)
+
+    @staticmethod
+    def _inherited_pt(t) -> float | None:
+        try:
+            for r in (r for p in t.text_frame.paragraphs for r in p.runs):
+                if r.font.size:
+                    return r.font.size.pt
+            idx = t.placeholder_format.idx
+            lay = t.part.slide.slide_layout
+            for ph in lay.placeholders:
+                if ph.placeholder_format.idx == idx:
+                    v = ph._element.xpath(".//a:lstStyle/a:lvl1pPr/a:defRPr/@sz")
+                    if v:
+                        return int(v[0]) / 100
+            v = lay.slide_master._element.xpath(".//p:titleStyle/a:lvl1pPr/a:defRPr/@sz")
+            return int(v[0]) / 100 if v else None
+        except Exception:  # noqa: BLE001
+            return None
 
     def _footer(self, sl, spec):
         cv, c, L = self.cv, self.c, self.L
         draw, left, page = footer_parts(self.theme, spec)
         if not draw:
             return
+        line = True
+        if self.template and not self.theme.get("footer_set"):  # the reference has its own footer and slide number: they stay as they are
+            if self.has_ftr:
+                return
+            line, page = False, page and not self.has_num
+            if not left:
+                return
         x, y, w, h = cv.box(L["footer_box"])
-        ln = sl.shapes.add_connector(1, x, Emu(int(y - 6 * cv.sy)), Emu(x + int(1168 * cv.sx)), Emu(int(y - 6 * cv.sy)))
-        ln.line.color.rgb = _rgb(c["line"])
-        ln.line.width = Pt(0.5)
-        st = ln._element.find("{http://schemas.openxmlformats.org/presentationml/2006/main}style")
-        if st is not None:
-            ln._element.remove(st)
+        if line:
+            ln = sl.shapes.add_connector(1, x, Emu(int(y - 6 * cv.sy)), Emu(x + int(1168 * cv.sx)), Emu(int(y - 6 * cv.sy)))
+            ln.line.color.rgb = _rgb(c["line"])
+            ln.line.width = Pt(0.5)
+            st = ln._element.find("{http://schemas.openxmlformats.org/presentationml/2006/main}style")
+            if st is not None:
+                ln._element.remove(st)
         if left:
             tb = sl.shapes.add_textbox(x, y, w, h)
             _run(_frame(tb).paragraphs[0], left, size=11, color=c["muted"], font=self.font_b, cv=cv)
@@ -414,7 +503,7 @@ class Deck:
 
         sl = self.prs.slides[sl_index]
         cv = self.cv
-        x, y, w, h = cv.box(slot)
+        x, y, w, h = cv.slot(slot)
         data, iw, ih = pictures.apply_crop(data, crop)
         room = h - int(32 * cv.sy) if caption else h
         pw, ph = pictures.fit(w, room, iw, ih)
@@ -426,6 +515,11 @@ class Deck:
             _run(_frame(tb).paragraphs[0], caption, size=11, color=self.c["muted"], font=self.font_b, cv=cv)
 
     def save(self) -> bytes:
+        if self.cover_open:  # the specs had no title slide: the reference's cover would show someone else's title
+            ids = self.prs.slides._sldIdLst
+            sld = ids[0]
+            self.prs.part.drop_rel(sld.rId)
+            ids.remove(sld)
         out = io.BytesIO()
         self.prs.save(out)
         return out.getvalue()

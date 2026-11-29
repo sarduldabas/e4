@@ -150,6 +150,17 @@ def packed(s, rid: str, ver: int, lang: str, rows: list[Slide], specs: list[dict
     return out, groups
 
 
+
+def reference_deck(s, rid: str):
+    """(file row, "template" | "previous") of the PowerPoint file the deck is built inside: the template when there is one, otherwise the previous report.
+    (None, "own") when neither was uploaded as a PowerPoint file: only then the deck gets its own design."""
+    for role, tag in (("template", "template"), ("prior_report", "previous")):
+        f = s.query(FileRow).filter(FileRow.report_id == rid, FileRow.role == role, FileRow.kind.in_(("pptx", "potx"))).order_by(FileRow.created_at.desc()).first()
+        if f:
+            return f, tag
+    return None, "own"
+
+
 def deck_specs(ctx: Context, rid: str) -> tuple[list[dict], dict[str, bytes], bytes | None, str]:
     """(specs in order, image bytes by asset id, template bytes, language): everything the PowerPoint file is built from."""
     with ctx.db.session() as s:
@@ -165,7 +176,7 @@ def deck_specs(ctx: Context, rid: str) -> tuple[list[dict], dict[str, bytes], by
                 a = assets.get(b.get("asset_id")) if b["type"] == "image" else None
                 if a and a.key:
                     images[a.id] = ctx.store.get(a.key)
-        tpl = s.query(FileRow).filter(FileRow.report_id == rid, FileRow.role == "template", FileRow.kind.in_(("pptx", "potx"))).order_by(FileRow.created_at.desc()).first()
+        tpl, _ = reference_deck(s, rid)
         tpl_bytes = ctx.store.get(tpl.key) if tpl else None
     return specs, images, tpl_bytes, lang
 
@@ -229,7 +240,7 @@ def deck_view(ctx: Context, rid: str) -> dict:
         titles = {o.key: o.title for o in outline(s, rid)}
         led = Ledger(s, rid, ver)
         d = s.query(Deck).filter_by(report_id=rid, version_no=ver).first()
-        tpl = s.query(FileRow).filter(FileRow.report_id == rid, FileRow.role == "template", FileRow.kind.in_(("pptx", "potx"))).order_by(FileRow.created_at.desc()).first()
+        tpl, basis = reference_deck(s, rid)
         rows = ordered(s, rid, ver)
         specs = [normalise(x.spec or {"layout": "bullets", "title": x.title, "blocks": [{"slot": "bullets", "type": "bullets", "items": x.bullets}]}, lang)[0] for x in rows]
         _, groups = packed(s, rid, ver, lang, rows, specs)
@@ -247,7 +258,7 @@ def deck_view(ctx: Context, rid: str) -> dict:
                            "attention": sum(1 for f in flags if f.claim_id in ids and f.severity in ("blocker", "warning"))})
         undo = s.query(DeckSnapshot).filter_by(report_id=rid).order_by(DeckSnapshot.created_at.desc()).first()
         return {"version": r.version, "state": r.state, "has_file": bool(d), "slides": slides, "theme": theme_of(ctx.store.get(tpl.key) if tpl else None, r.deck_style), "style": clean_style(r.deck_style),
-                "template": tpl.name if tpl else None, "attention": attention(s, rid, ver, slides, titles), "export": {"slides": len(groups), "shared": sum(1 for g in groups if len(g) > 1)},
+                "template": tpl.name if tpl else None, "design": {"basis": basis, "name": tpl.name if tpl else None}, "attention": attention(s, rid, ver, slides, titles), "export": {"slides": len(groups), "shared": sum(1 for g in groups if len(g) > 1)},
                 "ai_undo": {"label": undo.label} if undo else None}
 
 

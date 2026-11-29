@@ -1,6 +1,6 @@
 {
-  "colors": {"primary": "#001E50", "accent": "#00B0F0", "text": "#1B1E21", "muted": "#5B6670", "line": "#D5DBE0", "soft": "#F2F5F8", "bg": "#FFFFFF",
-             "good": "#1E8E5A", "warn": "#C77700", "crit": "#C0392B", "on_primary": "#FFFFFF"},
-  "palette": ["#001E50", "#00B0F0", "#5B6670", "#8DA2B8", "#1E8E5A", "#C77700"],
+  "colors": {"primary": "#002733", "accent": "#008075", "accent_on_dark": "#6FDBCF", "text": "#002733", "muted": "#4D6870", "line": "#DFE2E6", "soft": "#F0F1F2", "bg": "#FFFFFF",
+             "good": "#0A7A2D", "warn": "#994F00", "crit": "#D01628", "on_primary": "#FFFFFF", "on_primary_muted": "#E5E9EB"},
+  "palette": ["#008075", "#CD7F0A", "#255F82", "#7A8084", "#0A7A2D", "#864900"],
   "fonts": {"heading": "Arial", "body": "Arial"}
 }

@@ -6,7 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 from ..core.calc import CalcError, evaluate
 from ..models import Calculation, Claim, Evidence, Flag, SectionDraft
-from . import depth, frame as frame_svc
+from . import assets as assets_svc, depth, frame as frame_svc
 from .outline import section_instructions
 from .ctx import (Context, calc_payload, claim_payload, current_claims, draft_of, evidence_refs, get_report, log_event, outline, set_state)
 from .jobs import Progress
@@ -29,6 +29,10 @@ def run_analyse(ctx: Context, rid: str, prog: Progress, only: list[str] | None =
         base["brief"] = frame_svc.case_brief(brief)
         secs = frame_svc.enrich(secs, brief)
         standing = section_instructions(s, rid)  # what the template / previous report and the author say about each section
+        refs = assets_svc.reference_charts(s, rid, [(o.key, o.title, o.purpose or "", o.basis or "") for o in outline(s, rid)])
+        for sec in secs:
+            if refs.get(sec["key"]):
+                sec["reference_charts"] = refs[sec["key"]]
     merged = {k: " ".join(x for x in ((instructions or {}).get(k), standing.get(k)) if x) for k in {*standing, *(instructions or {})}}
     index = Index(load_passages(ctx, rid))  # the original text of every source, searchable; each section reads what matters to it
     done = [0]
@@ -65,7 +69,8 @@ def analyse_section(ctx: Context, rid: str, ver: int, base: dict, sec: dict, ins
         ev = evidence_refs(s, rid, sec["key"], limit=120)
     ev_by_id = {e["id"]: e for e in ev}
     passages = section_passages(ctx, index, base, sec, instruction)
-    asec = {"key": sec["key"], "title": sec["title"], "purpose": sec.get("purpose", ""), "required_inputs": sec.get("required_inputs", []), **{k: sec[k] for k in frame_svc.FRAME_KEYS if sec.get(k)}}
+    asec = {"key": sec["key"], "title": sec["title"], "purpose": sec.get("purpose", ""), "required_inputs": sec.get("required_inputs", []), **{k: sec[k] for k in frame_svc.FRAME_KEYS if sec.get(k)},
+            **({"reference_charts": sec["reference_charts"]} if sec.get("reference_charts") else {})}
 
     # plan -> calculate in code
     calcs: list[dict] = []

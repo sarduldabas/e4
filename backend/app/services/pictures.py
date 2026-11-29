@@ -201,9 +201,9 @@ def _place_section(ctx: Context, rid: str, key: str, title: str, asset_ids: list
                 placed.append({"asset_id": pl["asset_id"], "slide_id": x.id, "action": "beside_text", "layout": opt["layout"], "title": x.title, "section_key": key, "reason": pl.get("reason", "")})
             else:
                 ids = [c for c in pl.get("claim_ids", []) if c in claims][:3]
-                ttl = (pl.get("title") or caption or title).strip()
+                ttl = (pl.get("title") or (f"{title}: {caption}" if caption else title)).strip()  # never just the picture's own description
                 if bad_numbers(ttl, allowed):
-                    ttl = (caption if not bad_numbers(caption, allowed) else title) or title
+                    ttl = title
                 blocks = [image]
                 if opt["layout"] == "image-callout" and ids:
                     blocks.append({"slot": "callout", "type": "callout", "title": "", "text": claims[ids[0]], "tone": "info", "claim_ids": ids[:1]})
