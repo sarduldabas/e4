@@ -173,11 +173,16 @@ def unit_label(ref: Reference, u: RefUnit) -> str:
 
 
 def is_cover(ref: "Reference", u: "RefUnit") -> bool:
-    """The first or last slide of a PowerPoint on a title layout, with nothing to fill in: cover and closing slide."""
+    """The first slide of a PowerPoint when it is built like a cover (a title layout, or just a few words), and the last one when it is a closing layout.
+    Pictures on it (the car, the logo) do not make it a chapter; a table or chart does."""
     if ref.kind not in ("pptx", "potx") or not ref.units or u.n not in (ref.units[0].n, ref.units[-1].n):
         return False
     lay = _low(u.layout)
-    return lay.startswith(("title", "titel", "closing", "schluss", "ende", "end")) and not (u.table_headers or u.charts or u.images or u.words > 25)
+    if u.table_headers or u.charts or u.words > 40:
+        return False
+    if lay.startswith(("title", "titel", "closing", "schluss", "ende", "end")):
+        return u.words <= 40
+    return u.n == ref.units[0].n and len(ref.units) > 2 and u.words <= 25  # a first slide with a few words is the cover, whatever its layout is called
 
 
 def section_level(ref: Reference) -> int:

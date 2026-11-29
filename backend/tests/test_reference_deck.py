@@ -136,3 +136,20 @@ def test_charts_of_the_previous_report_are_handed_to_the_section_they_belong_to(
     assert sum(len(v) for v in got.values()) == 1, got  # the one chart of the previous report belongs to some section
     item = next(iter(got.values()))[0]
     assert item["labels"] == ["2023", "2024", "2025"] and item["series"][0]["values"] == [12.0, 14.5, 17.2]
+
+
+def test_scrub_leaves_no_empty_hole_and_source_tables_are_allowed():
+    from app.core.slides import normalise
+    from app.core.slides.spec import scrub
+    from app.services.generate import table_numbers
+
+    class A:  # a table taken from an uploaded document
+        kind, table = "table", [["Option", "Gesamt"], ["A", "14,2"], ["B", "9,8"]]
+
+    spec, _ = normalise({"layout": "table-text", "kind": "content", "title": "t", "blocks": [
+        {"slot": "table", "type": "table", "header": ["Option", "Gesamt"], "rows": [["A", "14,2"]], "claim_ids": ["c1"]},
+        {"slot": "bullets", "type": "bullets", "items": [{"text": "Option A ist am teuersten", "claim_ids": ["c1"]}]}]})
+    kept, removed = scrub(spec, [], "de")  # nothing allowed: the table goes, the layout must follow
+    assert removed and kept["layout"] != "table-text" and [b["type"] for b in kept["blocks"]] == ["bullets"]
+    kept, removed = scrub(spec, table_numbers([A()]), "de")  # the source table's own figures are allowed
+    assert not removed and kept["layout"] == "table-text"

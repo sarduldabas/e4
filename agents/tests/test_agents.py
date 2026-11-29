@@ -705,3 +705,12 @@ def test_a_picture_slide_gets_a_message_as_title_never_the_alt_text():
     assert pl.option == "o3" and "red Volkswagen car" not in pl.title  # the title is a claim of the section, not what is on the picture
     inp.claims = []
     assert PicturePlacer().rules(inp).placements[0].title.startswith("Optionen und Kosten")
+
+
+def test_a_cover_with_a_picture_and_instruction_texts_is_still_the_cover_not_a_chapter():
+    from app.agents.template_analyst import Reference, RefUnit, is_cover
+    ref = Reference(role="template", name="t.pptx", kind="pptx", unit_count=3, units=[RefUnit(n=1, title="[Titel des Berichts]", layout="Title Slide", images=1),
+                                                                                       RefUnit(n=2, title="Hintergrund", layout="Title and Content"), RefUnit(n=3, title="Optionen", layout="Title and Content")])
+    assert is_cover(ref, ref.units[0]) and not is_cover(ref, ref.units[1])
+    odd = ref.model_copy(update={"units": [RefUnit(n=1, title="Bericht", layout="Frontpage", images=2, words=8)] + ref.units[1:]})
+    assert is_cover(odd, odd.units[0])  # a layout with a company-specific name

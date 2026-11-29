@@ -5,6 +5,7 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 
 from ..core.slides import normalise, numbers_not_in, scrub
+from ..core.slides.spec import parse_numbers
 from . import assets as assets_svc
 from ..models import Asset, Claim, Deck, Flag, SectionDraft, Slide, Source
 from . import frame as frame_svc
@@ -33,6 +34,16 @@ def reference_flags(ctx: Context, rid: str) -> dict:
         return {"structure": "topic"}
     titles = [str(u.get("title") or "") for r in refs for u in r.get("units", [])]
     return {"structure": _mode_of(refs), "has_summary": any(_SUMMARY.search(t) for t in titles), "has_decision": any(_DECISION.search(t) for t in titles)}
+
+
+def table_numbers(assets) -> list[float]:
+    """The figures of tables taken from the uploaded documents: exact, grounded in the source file."""
+    out: list[float] = []
+    for a in assets:
+        for row in (a.table or []) if a.kind == "table" else []:
+            for cell in row:
+                out += parse_numbers(str(cell))
+    return out
 
 
 def chart_numbers(charts: list[dict]) -> list[float]:
@@ -83,7 +94,7 @@ def run_generate(ctx: Context, rid: str, prog: Progress, only: list[str] | None 
             assets = picked[o.key]
             prev = [x.spec for x in s.query(Slide).filter_by(report_id=rid, version_no=ver, section_key=o.key).order_by(Slide.position).all() if x.spec]
             work.append({"key": o.key, "title": o.title, "claims": claims, "numbers": section_numbers(claims, led.ev, led.calcs, lang),
-                         "allowed": allowed_numbers(claims, led.ev, led.calcs) + chart_numbers(ref_charts.get(o.key, [])),
+                         "allowed": allowed_numbers(claims, led.ev, led.calcs) + chart_numbers(ref_charts.get(o.key, [])) + table_numbers(assets),
                          "payload": {**base, "section": {"key": o.key, "title": o.title, "layout": o.layout, "suggested_slides": o.suggested_slides, "headline": d.headline if d else "",
                                                          "claims": [claim_payload(c) for c in claims], "charts": d.charts if d else [], "open_points": d.open_points if d else [],
                                                          "reference_charts": ref_charts.get(o.key, []),

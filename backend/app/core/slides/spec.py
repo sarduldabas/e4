@@ -261,7 +261,19 @@ def scrub(spec: dict, allowed: list[float], lang: str = "de") -> tuple[dict, lis
                 removed.append(f"{', '.join(bad)}: {b['type']}")
             else:
                 blocks.append(b)
-    return normalise({**spec, "blocks": blocks})[0], removed
+    return normalise({**spec, "layout": _layout_for(spec.get("layout"), blocks), "blocks": blocks})[0], removed
+
+
+def _layout_for(name: str | None, blocks: list[dict]) -> str | None:
+    """When scrubbing took out a table or chart, the slide must not keep a layout with an empty hole: the layout whose slots are exactly the remaining ones."""
+    L = layouts()["layouts"]
+    if name not in L or not blocks:
+        return name
+    have = {b["slot"] for b in blocks}
+    if have == set(L[name]["slots"]) or have >= set(L[name]["slots"]):
+        return name
+    fits = [k for k, v in L.items() if set(v["slots"]) == have and k not in ("title",)]
+    return fits[0] if fits else name
 
 
 def claim_ids_of(spec: dict) -> list[str]:

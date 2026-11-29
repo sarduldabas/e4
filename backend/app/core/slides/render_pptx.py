@@ -288,6 +288,8 @@ class Deck:
             if not left:
                 return
         x, y, w, h = cv.box(L["footer_box"])
+        if self.template and not self.theme.get("footer_set"):
+            y = Emu(int(y - 26 * cv.sy))  # the reference has its own footer text or band down there: the source line sits just above it
         if line:
             ln = sl.shapes.add_connector(1, x, Emu(int(y - 6 * cv.sy)), Emu(x + int(1168 * cv.sx)), Emu(int(y - 6 * cv.sy)))
             ln.line.color.rgb = _rgb(c["line"])
