@@ -22,7 +22,7 @@ export default function Home({ onNew, onOpen, draft, onResume }) {
         <form className="hero-input" onSubmit={submit}>
           <input
             id="hero-text" value={text} onChange={(e) => setText(e.target.value)} autoComplete="off"
-            placeholder={t("For example: FAKOM on 3 December, dual sourcing for battery cells")}
+            placeholder={t("For example: dual sourcing for battery cells")}
             aria-label={t("Describe your next committee report")}
           />
           <button type="button" className="round ghost" onClick={() => onNew({ text: '', autoVoice: true })} aria-label={t("Start by speaking")} title={t("Start by speaking")}><Mic size={20} /></button>

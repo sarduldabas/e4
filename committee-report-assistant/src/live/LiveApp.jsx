@@ -125,7 +125,7 @@ function LiveHome({ onOpen, toast, lang, setLang, mode, setMode, st, check }) {
           <p className="lede">{t('Say it the way you would to a colleague. I will collect the material, check the numbers and build the slides. You decide at every step.')}</p>
           <form className="hero-input" onSubmit={(e) => { e.preventDefault(); create({ text }); }}>
             <input id="hero-text" value={text} onChange={(e) => setText(e.target.value)} autoComplete="off" disabled={st === null}
-              placeholder={t('For example: FAKOM on 3 December, dual sourcing for battery cells')} aria-label={t('Describe your next committee report')} />
+              placeholder={t('For example: dual sourcing for battery cells')} aria-label={t('Describe your next committee report')} />
             <button type="button" className="round ghost" disabled={!!busy || st === null} onClick={() => create({ autoVoice: true })} aria-label={t('Start by speaking')} title={t('Start by speaking')}><Mic size={20} /></button>
             <button type="submit" className="round solid" disabled={!!busy || st === null} aria-label={t('Start report')}>{busy === 'create' ? <Spin /> : <ArrowUp size={20} />}</button>
           </form>

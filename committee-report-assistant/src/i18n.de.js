@@ -287,7 +287,7 @@ export default {
  "presenting": "als Nächstes",
  "next?": "präsentieren?",
  "Say it the way you would to a colleague. I will collect the material, check the numbers and build the slides. You decide at every step.": "Sagen Sie es so, wie Sie es einer Kollegin oder einem Kollegen sagen würden. Ich sammle das Material, prüfe die Zahlen und erstelle die Folien. Sie entscheiden bei jedem Schritt.",
- "For example: FAKOM on 3 December, dual sourcing for battery cells": "Zum Beispiel: FAKOM am 3. Dezember, Dual Sourcing für Batteriezellen",
+ "For example: dual sourcing for battery cells": "Zum Beispiel: Dual Sourcing für Batteriezellen",
  "Describe your next committee report": "Beschreiben Sie Ihren nächsten Gremienbericht",
  "Start by speaking": "Per Sprache starten",
  "Start report": "Bericht starten",
