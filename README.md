@@ -19,6 +19,8 @@ calls them in order and keeps all state in the **case workspace** (database + fi
 write the **brief** (and approve the outline), then work in one **draft** where research, analysis and slides come together. There
 are no sign-offs: everything is saved as the author works, the saved draft is the final version, and downloading it is recorded.
 
+**Architecture and hosting options (PDF, for the team):** [docs/COE4_Architecture_and_Hosting_Options.pdf](docs/COE4_Architecture_and_Hosting_Options.pdf): how the app works today, the 21 agents, three ways to host it on Azure, and the company login (Cloud IDP). Rebuild it with `pip install reportlab && python docs/build_architecture_pdf.py`.
+
 ## Run it
 
 Needs Python 3.12+ and Node 20+. No Docker needed. Install once, then start; the app opens at http://localhost:5173 .
