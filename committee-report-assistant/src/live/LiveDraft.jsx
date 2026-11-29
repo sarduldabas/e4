@@ -2,7 +2,7 @@
 // on the slide itself or changed by asking AI (one slide, one section or the whole deck), and everything is saved as you go. There is no approval step:
 // the saved draft is the final version, and downloading it is recorded.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowLeft, Check, ChevronLeft, ChevronRight, Download, FileText, Globe, Info, Layers, Loader2, Play, Plus, Send, Sparkles, Trash2, Undo2, UserRound, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, ChevronLeft, ChevronRight, Download, FileText, Globe, Info, Layers, Loader2, Plus, Send, Sparkles, Trash2, Undo2, UserRound, X } from 'lucide-react';
 import { t } from '../i18n.js';
 import { api, saveBlob } from './client.js';
 import { Empty, errText, Spin, useAction } from './kit.jsx';
@@ -274,7 +274,6 @@ function Editor({ rid, c, reload, layouts, lang, toast }) {
           <span>{deck.export.shared > 0 ? t('The file has {n} slides: short sections that follow each other share a page. You can adjust that in PowerPoint.', { n: deck.export.slides }) : t('Nothing here stops you from downloading the draft.')}</span>
         </div>
         <button className="btn quiet" onClick={() => go('brief')}><ArrowLeft size={16} /> {t('Brief')}</button>
-        <button className="btn" onClick={() => setPresent(true)}><Play size={15} /> {t('Present')}</button>
         <button className="btn primary lg" disabled={!!busy || working} onClick={download}>{busy === 'dl' ? <Spin /> : <Download size={17} />} {t('Download PowerPoint')}</button>
       </ActionBar>
 
