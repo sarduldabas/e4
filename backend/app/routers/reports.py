@@ -17,10 +17,7 @@ def list_reports(request: Request):
 
 @router.post("/reports", response_model=Report, status_code=201)
 def create_report(body: ReportCreate, request: Request):
-    svc = request.app.state.reports
-    if body.committee_id and not svc.committee(body.committee_id):
-        raise HTTPException(422, f"Unknown committee '{body.committee_id}'")
-    return svc.create_report(body.title, body.committee_id)
+    return request.app.state.reports.create_report(body.title, body.committee)
 
 
 @router.get("/reports/{report_id}", response_model=Report)

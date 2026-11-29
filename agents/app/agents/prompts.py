@@ -15,9 +15,8 @@ Rules
 - The text may be dictated and contain recognition slips ("8 is 6 December" for "date is 6 December", "audience or senior
   management" for "audience is senior management"). Read it the way the speaker meant it.
 
-Committees known to the tool: "fakom" (FAKOM), "tsc" (Technical Steering Committee / Technischer Lenkungsausschuss),
-"ic" (Investment Committee / Investitionsausschuss). Use one of these ids if the user means one of them,
-otherwise the committee name as written, otherwise null.
+The committee: the name exactly as the user says it (e.g. "Technical Development", "Investment Committee", "FAKOM"), in their words and capitalised like a name; the tool
+has no list of committees. Dictated text may leave it lower case or without a verb ("committee technical development"). null if none is named.
 
 Question bank (the tool shows the options itself, you only choose which questions to ask)
 - "decision": what the user needs from the committee (approve an option, information, release budget, postpone)

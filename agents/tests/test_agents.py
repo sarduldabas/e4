@@ -215,7 +215,7 @@ def test_http_envelope_and_validation():
     assert len(agents) == 21 and sum(a["id"] == "brief" for a in agents) == 1
     r = client.post("/v1/agents/template-analyst/run", json={"lang": "en", "topic": "x"})
     body = r.json()
-    assert r.status_code == 200 and body["mode"] == "rules" and len(body["output"]["sections"]) == 6
+    assert r.status_code == 200 and body["mode"] == "rules" and len(body["output"]["sections"]) == 5
     assert client.post("/v1/agents/verifier/run", json={}).status_code == 422
     assert client.post("/v1/agents/ghost/run", json={}).status_code == 404
     assert "properties" in client.get("/v1/agents/verifier/schema").json()["output"]
@@ -471,7 +471,7 @@ def test_the_template_governs_and_the_previous_report_only_adds_hints():
 def test_without_any_reference_the_standard_structure_has_no_summary_section():
     from app.agents.template_analyst import TemplateAnalyst, TemplateAnalystInput
     out = TemplateAnalyst().rules(TemplateAnalystInput(lang="de", topic="x"))
-    assert len(out.sections) == 6 and all(s.basis and s.rationale for s in out.sections) and not any("summary" in s.key for s in out.sections)
+    assert len(out.sections) == 5 and all(s.basis and s.rationale for s in out.sections) and not any("summary" in s.key for s in out.sections)
 
 
 def test_the_model_is_asked_again_when_a_part_of_the_template_is_neither_used_nor_dropped_and_the_order_is_broken():

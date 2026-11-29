@@ -121,7 +121,7 @@ class Report(ReportSummary):
 
 class ReportCreate(BaseModel):
     title: str = "New committee report"
-    committee_id: str | None = None
+    committee: str | None = Field(default=None, max_length=120)  # the committee as the author names it (free text)
 
 
 class ErrorBody(BaseModel):

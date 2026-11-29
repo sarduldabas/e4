@@ -115,3 +115,14 @@ def test_http_endpoint(lang):
     assert body["lang"] == lang and 0 <= body["strength"]["score"] <= 100
     assert c.get("/health").json()["status"] == "ok"
     assert any(a["id"] == "brief" and a["status"] == "available" for a in c.get("/v1/agents").json())
+
+
+def test_a_committee_is_taken_as_the_author_names_it_there_is_no_list():
+    from app.agents.extract import detect_committee as d
+    assert d("Test xyz for senior management on 6 December, committee technical development, no web") == "Technical Development"  # dictated, no verb, lower case
+    assert d("The committee is technical development.") == "Technical Development"
+    assert d("Gremium: Technische Entwicklung am 3. Dezember") == "Technische Entwicklung"
+    assert d("report for the Investment Committee on 14 Jan") == "Investment Committee"
+    assert d("Technical Steering Committee tomorrow") == "Technical Steering Committee"
+    assert d("FAKOM on 3 December") == "FAKOM" and d("FAKOM-Bericht") == "FAKOM"
+    assert d("The committee should decide on the budget") is None and d("upload a PDF report") is None and d("dual sourcing for battery cells") is None

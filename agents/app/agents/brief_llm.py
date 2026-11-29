@@ -84,14 +84,9 @@ def _valid_date(value: str | None) -> str | None:
         return None
 
 
-def _committee_name(value: str | None, preset: str | None) -> str | None:
+def _committee_name(value: str | None, preset: str | None = None) -> str | None:
     v = _clean(value, 60)
-    if v:
-        by_id = extract.COMMITTEES.get(v.lower())
-        if by_id:
-            return by_id[0]
-        return extract.detect_committee(v, None) or v
-    return extract.detect_committee("", preset)
+    return (extract.detect_committee(v, None) or v) if v else None
 
 
 class LlmBriefAgent:
@@ -141,7 +136,7 @@ class LlmBriefAgent:
             "brief": {
                 "text": (req.text or "")[:MAX_TEXT_CHARS],
                 "typed_by_user": {k: v for k, v in req.overrides.model_dump().items() if v},
-                "committee_picked_on_home_screen": req.preset_committee,
+                "committee_picked_on_home_screen": None,
                 "files": [{"name": f.name, "kind": f.kind, "status": f.status} for f in req.files[:MAX_ITEMS]],
                 "links": req.links[:MAX_ITEMS],
                 "search_also_in": [k for k, on in req.connectors.items() if on],

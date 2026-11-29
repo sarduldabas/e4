@@ -16,7 +16,7 @@ from app.models import AgentRun, Claim, Event, Evidence, Report  # noqa: E402
 def case(make_client, tmp_path):
     c = make_client()
     files = write_all(tmp_path / "samples")
-    rid = c.post("/api/v1/reports", json={"title": "Dual Sourcing", "committee_id": "fakom"}).json()["id"]
+    rid = c.post("/api/v1/reports", json={"title": "Dual Sourcing", "committee": "FAKOM"}).json()["id"]
     c.put(f"/api/v1/reports/{rid}/case", json={"topic": "Dual Sourcing für Hochvolt-Batteriezellen", "decision_requested": "Freigabe von Option A"})
     for name, role in [("template.pptx", "template"), ("Angebote_Batteriezellen.docx", "source"), ("Kostenmodell_Dual_Sourcing.xlsx", "source"), ("Risiken_Dual_Sourcing.md", "source"),
                        ("Projektplan_Dual_Sourcing.txt", "source")]:
@@ -361,7 +361,7 @@ def test_a_run_without_any_material_still_ends_in_a_draft_that_shows_the_gaps(ma
     """A brief and no files or links: the description is read as the author's own statement, nothing else is found, and the draft is a title slide plus one
     slide per section that says what is missing, instead of a failed run."""
     c = make_client()
-    rid = c.post("/api/v1/reports", json={"title": "Test xyz", "committee_id": "fakom"}).json()["id"]
+    rid = c.post("/api/v1/reports", json={"title": "Test xyz", "committee": "FAKOM"}).json()["id"]
     base = f"/api/v1/reports/{rid}"
     r = c.put(f"{base}/case", json={"topic": "test xyz", "description": "This is only a test, keep it minimal. The audience is senior management.", "audience": "senior management",
                                     "date": "2026-12-06", "use_web": False, "lang": "en"})
@@ -376,3 +376,35 @@ def test_a_run_without_any_material_still_ends_in_a_draft_that_shows_the_gaps(ma
     assert {s["section_key"] for s in slides} >= {o["key"] for o in secs if o["included"]}
     assert any("No supported findings" in str(s["spec"]) for s in slides)
     assert any(x["kind"] == "brief" for x in c.get(f"{base}/sources").json())  # the description was read like a document
+
+
+def test_committee_is_free_text_and_the_structure_follows_the_uploaded_template(make_client, tmp_path):
+    """No pre-built committees or structures: the author names the committee, and an uploaded template decides the structure (also when it is uploaded after a first proposal was made)."""
+    from make_test_kit import make_template  # noqa: E402
+    c = make_client()
+    assert c.get("/api/v1/committees").json() == []
+    rid = c.post("/api/v1/reports", json={"title": "Test xyz"}).json()["id"]
+    base = f"/api/v1/reports/{rid}"
+    got = c.put(f"{base}/case", json={"topic": "Test xyz", "committee": "Technical Development", "description": "Test xyz for senior management"}).json()
+    assert got["committee"] == "Technical Development"
+    first = c.post(f"{base}/outline/propose").json()
+    assert first["info"]["mode"] == "topic" and "Lieferant" not in " ".join(s["title"] for s in first["sections"])  # nothing uploaded: a suggestion, not a supplier report
+    assert c.post(f"{base}/files", files={"file": ("template.pptx", make_template())}, data={"role": "template"}).status_code == 201
+    second = c.post(f"{base}/outline/propose").json()
+    assert second["info"]["mode"] == "template" and second["info"]["references"][0]["name"] == "template.pptx"
+    assert [s["title"] for s in second["sections"]] != [s["title"] for s in first["sections"]]
+    assert all(s["basis"].startswith(("Template", "Vorlage")) or "Folie" in s["basis"] or "slide" in s["basis"].lower() for s in second["sections"])
+
+
+def test_legacy_committees_of_an_older_database_are_removed_at_start(tmp_path, agents_url):
+    from app.config import Settings
+    from app.main import create_app
+    from app.models import Committee
+    from fastapi.testclient import TestClient
+    settings = Settings(data_dir=tmp_path / "data", agents_url=agents_url)
+    with TestClient(create_app(settings, inline_jobs=True)) as c:
+        with c.app.state.reports.db.session() as s:
+            s.add(Committee(id="fakom", name="FAKOM", date="2026-12-03", template="FAKOM standard template · 12 slides", has_report=True))
+            s.add(Committee(id="tsc", name="Technical Steering Committee", date="2026-12-17", template="x", has_report=False))
+    with TestClient(create_app(settings, inline_jobs=True)) as c:
+        assert c.get("/api/v1/committees").json() == []

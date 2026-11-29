@@ -75,19 +75,18 @@ def test_health_and_agents_list(tmp_path):
 
 def test_committees_and_reports_crud(tmp_path):
     with make_client(tmp_path, agents_ok) as c:
-        assert [x["id"] for x in c.get("/api/v1/committees").json()] == ["fakom", "tsc", "ic"]
+        assert c.get("/api/v1/committees").json() == []  # the tool has no committees or templates of its own
         assert len(c.get("/api/v1/reports").json()) == 3
-        created = c.post("/api/v1/reports", json={"title": "Test", "committee_id": "tsc"})
+        created = c.post("/api/v1/reports", json={"title": "Test", "committee": "technical  development"})
         assert created.status_code == 201
         rid = created.json()["id"]
-        assert created.json()["committee"] == "Technical Steering Committee"
+        assert created.json()["committee"] == "technical development"  # as the author said it
         saved = c.put(f"/api/v1/reports/{rid}/workspace", json={"brief": {"text": "hi"}})
         assert saved.status_code == 200 and saved.json()["workspace"]["brief"]["text"] == "hi"
         assert c.get(f"/api/v1/reports/{rid}").json()["workspace"]["brief"]["text"] == "hi"
         assert all("workspace" not in r for r in c.get("/api/v1/reports").json())
         assert c.delete(f"/api/v1/reports/{rid}").status_code == 204
         assert c.get(f"/api/v1/reports/{rid}").status_code == 404
-        assert c.post("/api/v1/reports", json={"committee_id": "nope"}).status_code == 422
 
 
 def test_cors_allows_dev_origin(tmp_path):

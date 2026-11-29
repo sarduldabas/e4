@@ -1,10 +1,7 @@
 """Demo master data, same content as the front-end prototype."""
 
-COMMITTEES = [
-    {"id": "fakom", "name": "FAKOM", "date": "2026-12-03", "template": "FAKOM standard template · 12 slides", "has_report": True},
-    {"id": "tsc", "name": "Technical Steering Committee", "date": "2026-12-17", "template": "Committee standard template · 10 slides", "has_report": False},
-    {"id": "ic", "name": "Investment Committee", "date": "2027-01-14", "template": "Investment template · 14 slides", "has_report": False},
-]
+COMMITTEES: list[dict] = []  # the tool has no committees or templates of its own: the author names the committee and uploads the template
+LEGACY_COMMITTEE_IDS = ("fakom", "tsc", "ic")  # rows an older version put into the database; removed at start
 
 REPORTS = [
     {"id": "r1", "title": "Dual-sourcing strategy for high-voltage battery cells", "committee": "FAKOM", "date": "2026-12-03", "version": "v2",

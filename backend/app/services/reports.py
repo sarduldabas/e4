@@ -8,7 +8,7 @@ from ..db import Database
 from ..models import Committee as CommitteeRow
 from ..models import Report as ReportRow
 from ..schemas import Committee, Report, ReportSummary
-from ..seed import COMMITTEES, REPORTS
+from ..seed import COMMITTEES, LEGACY_COMMITTEE_IDS, REPORTS
 
 
 def _fmt(dt: datetime) -> str:
@@ -26,6 +26,8 @@ class ReportsService:
 
     def seed(self, sample_reports: bool = False) -> None:
         with self.db.session() as s:
+            for old in s.query(CommitteeRow).filter(CommitteeRow.id.in_(LEGACY_COMMITTEE_IDS)).all():  # the pre-built committees of an older version
+                s.delete(old)
             if s.query(CommitteeRow).count() == 0:
                 for c in COMMITTEES:
                     s.add(CommitteeRow(id=c["id"], name=c["name"], date=c["date"], template=c["template"], has_report=c["has_report"]))
@@ -51,11 +53,10 @@ class ReportsService:
             r = s.get(ReportRow, report_id)
             return Report(**_summary(r), workspace=r.workspace) if r else None
 
-    def create_report(self, title: str, committee_id: str | None, lang: str = "de") -> Report:
-        c = self.committee(committee_id) if committee_id else None
+    def create_report(self, title: str, committee: str | None = None, lang: str = "de") -> Report:
         rid = f"r-{uuid.uuid4().hex[:8]}"
         with self.db.session() as s:
-            row = ReportRow(id=rid, title=title, committee_id=c.id if c else None, committee=c.name if c else "", date=c.date if c else "", people=["kw"], lang=lang, topic=title)
+            row = ReportRow(id=rid, title=title, committee=" ".join((committee or "").split())[:120], date="", people=["kw"], lang=lang, topic=title)
             s.add(row)
             s.flush()
             return Report(**_summary(row), workspace=None)

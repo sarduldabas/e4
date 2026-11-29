@@ -90,7 +90,7 @@ from make_samples import write_all  # noqa: E402
 def _case(make_client, tmp_path, with_template: bool, with_previous: bool):
     c = make_client()
     files = write_all(tmp_path / "samples")
-    rid = c.post("/api/v1/reports", json={"title": "Dual Sourcing", "committee_id": "fakom"}).json()["id"]
+    rid = c.post("/api/v1/reports", json={"title": "Dual Sourcing", "committee": "FAKOM"}).json()["id"]
     c.put(f"/api/v1/reports/{rid}/case", json={"topic": "Dual Sourcing für Hochvolt-Batteriezellen", "decision_requested": "Freigabe von Option A"})
     sent = [(n, "source", files[n].read_bytes()) for n in ("Angebote_Batteriezellen.docx", "Kostenmodell_Dual_Sourcing.xlsx", "Risiken_Dual_Sourcing.md", "Projektplan_Dual_Sourcing.txt")]
     if with_template:

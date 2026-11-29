@@ -36,7 +36,7 @@ class FakeLlm:
 
 GOOD = {
     "topic": "Dual-Sourcing-Strategie für Batteriezellen",
-    "committee": "fakom",
+    "committee": "FAKOM",
     "date": "03.12.2026",
     "description_quality": 0.5,
     "decision_clear": True,

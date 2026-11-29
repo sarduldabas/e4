@@ -127,7 +127,10 @@ class Orchestrator:
                 r.links = [str(x)[:500] for x in data["links"]][:50]
             if data.get("use_web") is not None:
                 r.use_web = bool(data["use_web"])
-            if data.get("committee_id"):
+            if data.get("committee") is not None:
+                r.committee = " ".join(str(data["committee"]).split())[:120]  # free text: the committee as the author names it
+                r.committee_id = None
+            elif data.get("committee_id"):
                 from ..models import Committee
                 c = s.get(Committee, data["committee_id"])
                 if c:

@@ -36,7 +36,7 @@ TOPICS = [
      [("Die empfohlene Option", "The recommended option"), ("Nächste Schritte mit Verantwortlichen", "Next steps with owners")]),
 ]
 
-DEFAULT_OUTLINE = ["summary", "background", "supplier", "options", "risks", "timeline", "recommendation"]
+DEFAULT_OUTLINE = ["summary", "background", "options", "risks", "timeline", "recommendation"]
 
 
 def topic_by_key(key: str):

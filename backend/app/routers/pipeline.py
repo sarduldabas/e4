@@ -23,6 +23,7 @@ class CaseIn(BaseModel):
     links: list[str] | None = None
     use_web: bool | None = None
     committee_id: str | None = None
+    committee: str | None = Field(default=None, max_length=120)  # the committee as the author names it (free text)
 
 
 class SectionIn(BaseModel):

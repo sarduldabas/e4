@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 import unicodedata
 
 from ..core.ingest import read_structure
@@ -64,7 +65,20 @@ def _mode_of(refs: list[dict]) -> str:
     return "both" if len(roles) == 2 else "template" if "template" in roles else "previous" if roles else "topic"
 
 
+_PROPOSING: dict[str, threading.Lock] = {}
+_PROPOSING_GUARD = threading.Lock()
+
+
 def propose_outline(ctx: Context, rid: str, instructions: str | None = None) -> dict:
+    """One proposal per report at a time: a template uploaded while the first proposal is still being made is read by the next one, which starts when the first is done
+    (otherwise the slower, older proposal could finish last and put the structure made without the template back)."""
+    with _PROPOSING_GUARD:
+        lock = _PROPOSING.setdefault(rid, threading.Lock())
+    with lock:
+        return _propose_outline(ctx, rid, instructions)
+
+
+def _propose_outline(ctx: Context, rid: str, instructions: str | None = None) -> dict:
     """The structure of the report: from the template and / or a previous report (read in code, interpreted by the template-analyst agent), or from the topic alone.
     Sections the author added or edited, and the author's comments, are kept; sections the author switched off stay off."""
     with ctx.db.session() as s:

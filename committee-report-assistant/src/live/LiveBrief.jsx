@@ -23,7 +23,6 @@ export default function LiveBrief({ rid, c, reload, lang, toast, go, autoVoice }
   const open = ['SETUP', 'OUTLINE_REVIEW'].includes(c.state);
   const [busy, run] = useAction(toast);
   const [f, setF] = useState(null);                 // text, overrides, decision, links, web
-  const [committees, setCommittees] = useState([]);
   const [files, setFiles] = useState([]);
   const [assess, setAssess] = useState(null);       // the full reading (the brief agent, with its model)
   const [assessKey, setAssessKey] = useState('');      // what the full reading was made from
@@ -50,18 +49,16 @@ export default function LiveBrief({ rid, c, reload, lang, toast, go, autoVoice }
     let m = null;
     try { m = JSON.parse(localStorage.getItem(`coe4.manual.${rid}`) || 'null'); } catch { /* none saved */ }
     // a brief saved before this existed has no record: what is there and is not the placeholder title counts as typed by the author
-    const mine = m || { topic: !!c.topic && c.topic !== c.title, audience: !!c.audience, decision: !!c.decision_requested, date: false, web: false };
+    const mine = m || { topic: !!c.topic && c.topic !== c.title, audience: !!c.audience, decision: !!c.decision_requested, date: false, committee: false, web: false };
     setMan(mine);
-    setF({ text: c.description || '', topic: mine.topic ? c.topic || '' : '', committee: c.committee || '', decision: mine.decision ? c.decision_requested || '' : '', audience: mine.audience ? c.audience || '' : '',
+    setF({ text: c.description || '', topic: mine.topic ? c.topic || '' : '', committee: mine.committee ? c.committee || '' : '', decision: mine.decision ? c.decision_requested || '' : '', audience: mine.audience ? c.audience || '' : '',
       date: mine.date ? c.date || '' : '', links: c.links || [], web: c.use_web !== false });
-    api.committees().then(setCommittees).catch(() => {});
     api.files(rid).then(setFiles).catch(() => {});
     api.outline(rid).then((o) => { setSecs(o); tried.current = o.length > 0; }).catch(() => setSecs([]));
     api.outlineInfo(rid).then((r) => { setInfo(r.info); setWishes(r.instructions || ''); setWishesUsed(r.instructions || ''); persisted.current = r.instructions || ''; }).catch(() => {});
   }, [rid]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ----- save the brief as it is typed -----
-  const com = f && committees.find((x) => x.name === f.committee || x.id === f.committee);
   const curKey = JSON.stringify([f?.text, f?.decision, f?.topic, f?.audience, f?.committee, f?.date, lang]);
   const pickU = (k) => { const q = assessKey === curKey ? assess?.understood?.[k] : null; return q ?? fast?.understood?.[k] ?? assess?.understood?.[k] ?? null; };  // the full reading when it is about this text, else the quick one
   const u = { topic: pickU('topic'), committee: pickU('committee'), date: pickU('date'), audience: pickU('audience'), decision: pickU('decision'), web: pickU('web') };
@@ -72,10 +69,9 @@ export default function LiveBrief({ rid, c, reload, lang, toast, go, autoVoice }
   const toIso = (v) => { const m = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec((v || '').trim()); return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : /^\d{4}-\d{2}-\d{2}$/.test((v || '').trim()) ? v.trim() : ''; };
   const dateIso = f?.date || toIso(u.date) || c.date || '';
   const committeeName = f?.committee || u.committee || '';
-  const comId = (committees.find((x) => x.name === committeeName || x.id === committeeName) || {}).id;
-  const caseBody = () => ({ topic, description: f.text, decision_requested: decision, audience, date: dateIso, lang, use_web: f.web, links: f.links, ...(comId ? { committee_id: comId } : {}) });
+  const caseBody = () => ({ topic, description: f.text, decision_requested: decision, audience, date: dateIso, lang, use_web: f.web, links: f.links, committee: committeeName });
   const save = async () => { await api.putCase(rid, caseBody()); dirty.current = false; await reload(); };
-  useDebouncedEffect(() => { save().catch((e) => toast(errText(e), 'warn')); }, [JSON.stringify(f), topic, audience, decision, dateIso, comId], 900, !!f && dirty.current && open);
+  useDebouncedEffect(() => { save().catch((e) => toast(errText(e), 'warn')); }, [JSON.stringify(f), topic, audience, decision, dateIso, committeeName], 900, !!f && dirty.current && open);
   const edit = (patch) => { dirty.current = true; setF((x) => ({ ...x, ...(typeof patch === 'function' ? patch(x) : patch) })); };
   const editMine = (key, value) => {  // a chip the author fills in or clears: filled = theirs; cleared = back to what is understood from the text
     edit({ [key]: value });
@@ -103,11 +99,14 @@ export default function LiveBrief({ rid, c, reload, lang, toast, go, autoVoice }
   // ----- the structure: made once the topic is clear, as the demo shows it from the start -----
   const latest = useRef({});
   latest.current = { secs, wishes };               // a proposal started from an upload must see the newest edits, not those of the render that started it
+  const proposing = useRef(0);
   const propose = () => run('prop', async () => {
+    const mineNo = ++proposing.current;  // a template uploaded while an earlier proposal is still being made starts a newer one: only the newest answer is shown
     if (topic.length >= 3) await save();
     const { secs: mine, wishes: w } = latest.current;
     if (outlineDirty.current && mine) { await api.putOutline(rid, mine); outlineDirty.current = false; }  // the author's own edits go first, so the proposal keeps them
     const r = await api.proposeOutline(rid, w.trim());
+    if (mineNo !== proposing.current) return;
     setSecs(r.sections); setInfo(r.info); setWishesUsed(w.trim()); persisted.current = w.trim(); outlineDirty.current = false; await reload();
   });
   const saveWishes = () => { const w = wishes.trim(); if (w !== persisted.current) { persisted.current = w; api.putOutlineNotes(rid, w).catch(() => {}); } };
@@ -154,7 +153,7 @@ export default function LiveBrief({ rid, c, reload, lang, toast, go, autoVoice }
   const readyFiles = files.length;
   const included = secs.filter((o) => o.included).length;
   const templateFile = files.find((x) => x.role === 'template');
-  const templateName = templateFile?.name || com?.template || committees.find((x) => x.name === u.committee)?.template || '';
+  const templateName = templateFile?.name || '';  // only what the author uploaded: the tool has no templates of its own
   const dateText = dmy(dateIso);
   const shown = assess || fast;  // the quick reading shows the strength at once; the full one replaces it
   const strength = shown ? shown.strength.score : 0;
@@ -201,14 +200,7 @@ export default function LiveBrief({ rid, c, reload, lang, toast, go, autoVoice }
               <p className="understood-title"><Sparkles size={14} /> {t('What I understood so far')}</p>
               <div className="chips">
                 {chip('topic', 'Topic', 'Add topic', topic, (v) => editMine('topic', v))}
-                <span className={`smart-chip ${committeeName ? 'found' : 'missing'}`}>
-                  <span className="sc-label">{t('Committee')}</span>
-                  <select className="sc-select" value={comId || ''} disabled={!open} aria-label={t('Committee')} onChange={(e) => edit({ committee: committees.find((k) => k.id === e.target.value)?.name || '' })}>
-                    <option value="">{t('Add committee')}</option>
-                    {committees.map((k) => <option key={k.id} value={k.id}>{k.name}</option>)}
-                  </select>
-                  {committeeName ? <Check size={13} strokeWidth={2.4} className="sc-ok" /> : <Plus size={13} />}
-                </span>
+                {chip('committee', 'Committee', 'Add committee', committeeName, (v) => editMine('committee', v))}
                 {chip('date', 'Date', 'Add date', dateText, (v) => { const iso = toIso(v); if (!v) editMine('date', ''); else if (iso) editMine('date', iso); else toast(t('Please write the date as dd.mm.yyyy.'), 'warn'); })}
                 {chip('audience', 'Audience', 'Add audience', audience, (v) => editMine('audience', v))}
                 {chip('decision', 'Decision requested', 'Add decision', decision, (v) => editMine('decision', v))}

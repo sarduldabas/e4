@@ -13,13 +13,6 @@ from ..schemas import BriefFile
 MONTHS_EN = ["january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"]
 MONTHS_DE = ["januar", "februar", "märz", "april", "mai", "juni", "juli", "august", "september", "oktober", "november", "dezember"]
 
-# Committees the agent knows. Canonical English name; patterns cover German and English wording.
-COMMITTEES = {
-    "fakom": ("FAKOM", r"fakom"),
-    "tsc": ("Technical Steering Committee", r"technical steering|technische[nr]? lenkungsausschuss"),
-    "ic": ("Investment Committee", r"investment committee|investitionsausschuss"),
-}
-
 _STOP_SIMPLE = r"(?:[.,;]|$)"
 
 
@@ -122,12 +115,46 @@ def infer_topic(text: str) -> str | None:
     return _cap(first[:80]) if len(first) >= 12 else None
 
 
-def detect_committee(text: str, preset_id: str | None) -> str | None:
-    for _id, (name, pattern) in COMMITTEES.items():
-        if re.search(pattern, text, re.I):
-            return name
-    if preset_id and preset_id in COMMITTEES:
-        return COMMITTEES[preset_id][0]
+_C_WORD = r"(?:committee|board|council|gremium|ausschuss|lenkungskreis|lenkungsausschuss|steering group)"
+_C_STOP = {"report", "bericht", "meeting", "sitzung", "paper", "vorlage", "decision", "decide", "decides", "members", "presentation", "deck", "slides", "approval", "should", "must", "needs", "need", "can", "has", "have", "soll", "muss", "on", "at", "for", "with", "and", "or", "about", "by", "to", "in", "of", "from", "next", "this", "that", "which", "where", "when", "no", "without", "using", "is", "was", "will",
+           "am", "um", "für", "mit", "und", "oder", "zum", "zur", "zu", "bei", "von", "ohne", "über", "nächste", "diese", "dieser", "ist", "wird", "wir", "ich", "i", "we", "the", "a", "an", "to", "das", "der", "die", "den", "dem", "ein", "eine"}
+_NOT_COMMITTEE = {"pdf", "csv", "xls", "xlsx", "ppt", "pptx", "docx", "zip", "url", "api", "usd", "eur", "tco", "roi", "kpi", "ceo", "cfo", "cto", "sap", "web", "ai", "faq"}
+
+
+def _committee_words(rest: str, limit: int = 5) -> str:
+    """The words of a name that follow "committee is ..." / "Gremium: ...", up to a stop word, a punctuation mark or a date."""
+    out: list[str] = []
+    for w in re.findall(r"[^\s,.;:!?()]+", rest):
+        if w.lower() in _C_STOP or re.match(r"\d", w) or len(out) >= limit:
+            break
+        out.append(w)
+    return " ".join(out)
+
+
+def _name_case(v: str) -> str:
+    """Dictation comes in lower case: "technical development" -> "Technical Development"; what the author capitalised (FAKOM, VW) stays as written."""
+    v = re.sub(r"^(?:the|der|das|die|dem|den|des|for|to|before|für|vor|im|beim|bei)\s+", "", v.strip(), flags=re.I)
+    return " ".join(w[:1].upper() + w[1:] if w.islower() else w for w in v.split())
+
+
+def detect_committee(text: str, preset_id: str | None = None) -> str | None:
+    """The committee the author named, in their words: "the committee is technical development", "committee technical development", "Gremium: Technische Entwicklung",
+    "for the Investment Committee", "FAKOM report". No list of committees: whatever is said is taken."""
+    m = re.search(rf"\b(?i:{_C_WORD})\s*(?:(?i:is|ist|as|called|named|heißt|heisst|namens)|[=:–-])\s*(?:(?i:the|das|der|die)\s+)?(?P<v>[^\n]{{3,80}})", text)
+    if m and (v := _committee_words(m["v"])):
+        return _name_case(v)
+    m = re.search(rf"(?P<v>(?:[A-ZÄÖÜ][\w&-]*\s+){{1,5}}(?i:committee|board|council|gremium|ausschuss|lenkungskreis))\b", text)  # "Technical Steering Committee"
+    if m and len(v := _name_case(m["v"]).split()) > 1:
+        return " ".join(v)
+    m = re.search(r"(?P<v>(?:[A-ZÄÖÜ][\w-]*\s+){0,3}[\wÄÖÜäöü]*(?i:ausschuss|lenkungskreis))\b", text)  # "Technischen Lenkungsausschuss"
+    if m:
+        return _name_case(m["v"])
+    m = re.search(rf"\b(?i:{_C_WORD})\s+(?P<v>[^\n]{{3,80}})", text)  # dictated without a verb: "committee technical development, no web"
+    if m and (v := _committee_words(m["v"])):
+        return _name_case(v)
+    m = re.search(r"\b(?P<v>[A-ZÄÖÜ]{3,10})(?:(?:[- ](?i:report|bericht|meeting|sitzung|paper|vorlage|committee|ausschuss|gremium))|\s+(?i:on|am|vom)\s+\d)", text)
+    if m and m["v"].lower() not in _NOT_COMMITTEE:
+        return m["v"]
     return None
 
 
