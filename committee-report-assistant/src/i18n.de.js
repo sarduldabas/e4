@@ -1193,4 +1193,12 @@ export default {
  "{d} of {n} sources": "{d} von {n} Quellen",
  "{d} of {n} text passages": "{d} von {n} Textabschnitten",
  "Last agent call {t} ago": "Letzter Agentenaufruf vor {t}",
+ "Version {v} started. The earlier version is kept as a file.": "Version {v} gestartet. Die frühere Version bleibt als Datei erhalten.",
+ "Earlier version": "Frühere Version",
+ "Changes are saved automatically": "Änderungen werden automatisch gespeichert",
+ "Start a new version": "Neue Version starten",
+ "Keeps the deck as it is now as {v}, with its PowerPoint file to download, and carries on with a copy as the next version. Use it before you change the draft after a meeting.": "Behält die Präsentation, wie sie jetzt ist, als {v} (mit PowerPoint-Datei zum Download) und arbeitet mit einer Kopie als nächste Version weiter. Nutzen Sie es, bevor Sie den Entwurf nach einer Sitzung ändern.",
+ "Yes, start it": "Ja, starten",
+ "Not now": "Jetzt nicht",
+ "A new version can be started once the draft is ready and nothing is running.": "Eine neue Version lässt sich starten, sobald der Entwurf fertig ist und nichts läuft.",
 };

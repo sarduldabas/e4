@@ -11,6 +11,7 @@ import { fmtDate } from '../data.js';
 import LiveBrief from './LiveBrief.jsx';
 import LiveDraft from './LiveDraft.jsx';
 import LiveAudit from './LiveAudit.jsx';
+import LiveVersions from './LiveVersions.jsx';
 import './live.css';
 
 const RID_KEY = 'coe4.live.report';
@@ -53,7 +54,7 @@ function caption(n, c) {
   return t('{n} slides', { n: c.counts.slides });
 }
 
-function LiveBar({ c, tab, setTab, onHome, lang, setLang, mode, setMode, st }) {
+function LiveBar({ c, tab, setTab, onHome, lang, setLang, mode, setMode, st, onVersions }) {
   const reached = c?.stage || 1;
   return (
     <header className="topbar">
@@ -76,7 +77,9 @@ function LiveBar({ c, tab, setTab, onHome, lang, setLang, mode, setMode, st }) {
         <div className="tb-right">
           <ModeToggle mode={mode} setMode={setMode} />
           <LangToggle lang={lang} setLang={setLang} />
-          {c && <span className="ghost-pill static"><History size={15} /> {c.version} <span className="muted">{t('· Draft')}</span></span>}
+          {c && (c.state === 'DECK_REVIEW'
+            ? <button className="ghost-pill" onClick={onVersions} title={t('Versions')}><History size={15} /> {c.version} <span className="muted">{t('· Draft')}</span></button>
+            : <span className="ghost-pill static"><History size={15} /> {c.version} <span className="muted">{t('· Draft')}</span></span>)}
           <button className={`btn sm${tab === 'audit' ? ' on' : ''}`} onClick={() => setTab('audit')}><ScrollText size={15} /> {t('Agent log')}</button>
         </div>
       </div>
@@ -165,6 +168,7 @@ export default function LiveApp({ lang, setLang, mode, setMode, toast }) {
 
 function Workspace({ rid, tab, setTab, home, layouts, lang, setLang, mode, setMode, toast, st, checkStatus, opts }) {
   const { c, err, reload } = useCase(rid);
+  const [versionsOpen, setVersionsOpen] = useState(false);
   const go = useCallback((id) => { setTab(id); window.scrollTo({ top: 0 }); }, [setTab]);
   // a report that is further along opens on its current step
   const [placed, setPlaced] = useState(false);
@@ -172,7 +176,8 @@ function Workspace({ rid, tab, setTab, home, layouts, lang, setLang, mode, setMo
   if (err?.status === 404) { home(); return null; }
   return (
     <>
-      <LiveBar c={c} tab={tab} setTab={setTab} onHome={home} lang={lang} setLang={setLang} mode={mode} setMode={setMode} st={st} />
+      <LiveBar c={c} tab={tab} setTab={setTab} onHome={home} lang={lang} setLang={setLang} mode={mode} setMode={setMode} st={st} onVersions={() => setVersionsOpen(true)} />
+      {versionsOpen && c && <LiveVersions rid={rid} c={c} reload={reload} toast={toast} onClose={() => setVersionsOpen(false)} />}
       <StatusBanner st={st} check={checkStatus} />
       {!c ? <div className="stage"><p className="muted"><Spin /> {err ? errText(err) : t('Loading…')}</p></div> : (
         <div className="stage-anim" key={tab}>

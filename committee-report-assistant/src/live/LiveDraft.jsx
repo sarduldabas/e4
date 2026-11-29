@@ -96,7 +96,6 @@ function Editor({ rid, c, reload, layouts, lang, toast }) {
   const [result, setResult] = useState({});
   const [dismissed, setDismissed] = useState(null);
   const [why, setWhy] = useState(false);
-  const [present, setPresent] = useState(false);
   const [busy, run] = useAction(toast);
   const [thread, addMsg, updateMsg] = useThread();
   const drag = useRef(null);
@@ -277,30 +276,8 @@ function Editor({ rid, c, reload, layouts, lang, toast }) {
         <button className="btn primary lg" disabled={!!busy || working} onClick={download}>{busy === 'dl' ? <Spin /> : <Download size={17} />} {t('Download PowerPoint')}</button>
       </ActionBar>
 
-      {present && <Present deck={deck} layouts={layouts} theme={theme} lang={lang} rid={rid} start={Math.max(0, idx)} onClose={() => setPresent(false)} />}
       {drawer && <Material rid={rid} sections={sections} toast={toast} onClose={() => setDrawer(false)} start={drawer === true ? 'sources' : drawer} job={job} undo={deck.ai_undo} onChanged={() => load(true)} onShow={jump}
         onStarted={async () => { await reload(); }} onUndo={undoAi} />}
-    </div>
-  );
-}
-
-function Present({ deck, layouts, theme, lang, rid, start, onClose }) {
-  const [i, setI] = useState(start);
-  const n = deck.slides.length;
-  useEffect(() => {
-    const k = (e) => {
-      if (e.key === 'Escape') onClose();
-      if (e.key === 'ArrowRight' || e.key === ' ') setI((x) => Math.min(n - 1, x + 1));
-      if (e.key === 'ArrowLeft') setI((x) => Math.max(0, x - 1));
-    };
-    window.addEventListener('keydown', k);
-    return () => window.removeEventListener('keydown', k);
-  }, [n, onClose]);
-  return (
-    <div className="present" onClick={() => setI((x) => Math.min(n - 1, x + 1))}>
-      <button className="iconbtn light" onClick={(e) => { e.stopPropagation(); onClose(); }} aria-label={t('Exit presentation')}><X size={20} /></button>
-      <div className="present-slide"><SlideCanvas spec={deck.slides[i].spec} tview={deck.slides[i].tview} layouts={layouts} theme={theme} page={i + 1} lang={lang} rid={rid} /></div>
-      <p className="present-hint">{i + 1} / {n} · {t('Arrow keys to move · Esc to close')}</p>
     </div>
   );
 }

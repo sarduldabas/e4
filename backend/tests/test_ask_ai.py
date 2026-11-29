@@ -210,3 +210,31 @@ def test_a_follow_up_request_sees_what_was_asked_and_done_before(case):
     third = seen[2]  # the third sees all of it: the change, the question that was asked, and that the change was taken back
     assert [r["request"] for r in third] == ["make the headline red", "make it a little shorter"]
     assert third[0]["undone"] is True and "Which part" in third[1]["result"]
+
+
+def test_a_new_version_keeps_the_closed_deck_as_a_file_and_work_goes_on_in_the_next(case):
+    c, rid, base = case
+    assert c.post(f"{base}/versions").status_code == 409  # no draft yet
+    research(c, base)
+    v = c.get(f"{base}/versions").json()
+    assert v["current"] == 1 and [x["label"] for x in v["versions"]] == ["v1"] and v["can_start"] and v["versions"][0]["current"]
+    slides_v1 = len(deck(c, base)["slides"])
+    started = c.post(f"{base}/versions")
+    assert started.status_code == 201
+    v = started.json()
+    assert v["current"] == 2 and [(x["label"], x["current"]) for x in v["versions"]] == [("v2", True), ("v1", False)] and v["versions"][1]["file"] and v["versions"][1]["slides"] > 0
+    assert c.get(f"{base}/case").json()["version"] == "v2"
+    assert len(deck(c, base)["slides"]) == slides_v1  # the same draft, carried on
+    old_file = c.get(f"{base}/versions/1/download")
+    assert old_file.status_code == 200 and "_v1.pptx" in old_file.headers["content-disposition"]
+    n_v1 = len(Presentation(io.BytesIO(old_file.content)).slides)
+    # work on v2 does not touch the file of v1
+    s1 = content_slides(deck(c, base))[0]
+    assert c.delete(f"{base}/deck/slides/{s1['id']}").status_code == 204
+    assert len(Presentation(io.BytesIO(c.get(f"{base}/versions/1/download").content)).slides) == n_v1
+    assert len(Presentation(io.BytesIO(c.get(f"{base}/deck/download").content)).slides) < n_v1
+    assert c.post(f"{base}/deck/ask/undo").status_code == 409  # an undo does not reach back into the closed version
+    assert c.get(f"{base}/versions/9/download").status_code == 404
+    third = c.post(f"{base}/versions").json()
+    assert third["current"] == 3 and [x["label"] for x in third["versions"]] == ["v3", "v2", "v1"]
+    assert [e["kind"] for e in c.get(f"{base}/events").json() if e["kind"] == "version_started"] == ["version_started", "version_started"]

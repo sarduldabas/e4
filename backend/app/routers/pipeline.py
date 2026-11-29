@@ -317,6 +317,23 @@ def download(rid: str, request: Request):
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
+@router.get("/versions", summary="The versions of the draft: the current one and the earlier ones (download only)")
+def versions(rid: str, request: Request):
+    return orch(request).versions(rid)
+
+
+@router.post("/versions", status_code=201, summary="Start the next version: the deck as it is now stays as a file of the version that ends, work goes on as the next version")
+def start_version(rid: str, request: Request):
+    return orch(request).start_version(rid)
+
+
+@router.get("/versions/{no}/download", summary="The PowerPoint file of a version")
+def version_download(rid: str, no: int, request: Request):
+    name, data = orch(request).version_file(rid, no)
+    return Response(data, media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                    headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
 @router.post("/deck/ask", summary="Ask AI: any request in plain words about one slide, one section or the whole deck. mode done (changed at once), job (several slides or new research: poll the job; its result is in progress.result) or none (a question back)")
 def ask_ai(rid: str, body: AskIn, request: Request):
     return orch(request).ask_ai(rid, body.text, body.scope, body.slide_id, body.section_key)

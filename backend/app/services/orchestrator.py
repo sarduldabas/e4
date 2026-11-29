@@ -9,7 +9,7 @@ from ..core.parsers import SUPPORTED, kind_of
 from ..core.storage import safe_name, sha256
 from ..models import now, AgentRun, Asset, Calculation, Claim, Deck, Event, Evidence, FileRow, Flag, Job, Report, SectionDraft, Slide, Source
 from . import slides as slides_service
-from . import analyse, collect, feedback, generate, outline as outline_svc
+from . import analyse, collect, feedback, generate, outline as outline_svc, versions
 from .ctx import (Blocked, Context, NotFound, StateError, calc_payload, claim_payload, current_claims, draft_of, get_report, log_event, open_blockers, outline,
                   require_state, set_state, STAGE_OF)
 from .jobs import Busy, Progress
@@ -465,6 +465,15 @@ class Orchestrator:
             r.status = "Presented"
             log_event(s, rid, "deck_exported", version=r.version, slides=d.slide_count)  # the downloaded state is the final version: no separate approval
         return name, self.ctx.store.get(key)
+
+    def versions(self, rid: str) -> dict:
+        return versions.list_versions(self.ctx, rid)
+
+    def start_version(self, rid: str) -> dict:
+        return versions.start_new_version(self.ctx, rid)
+
+    def version_file(self, rid: str, no: int) -> tuple[str, bytes]:
+        return versions.version_file(self.ctx, rid, no)
 
     def ask_ai(self, rid: str, text: str, scope: str, slide_id: str | None = None, section_key: str | None = None) -> dict:
         return feedback.ask(self.ctx, rid, text, scope, slide_id, section_key)

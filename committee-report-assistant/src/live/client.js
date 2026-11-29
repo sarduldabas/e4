@@ -96,6 +96,14 @@ export const api = {
     const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '')?.[1] || 'report.pptx';
     return { name, blob: await res.blob() };
   },
+  versions: (rid) => get(`${R(rid)}/versions`),
+  startVersion: (rid) => post(`${R(rid)}/versions`),
+  downloadVersion: async (rid, no) => {
+    const res = await fetch(`${BASE}${R(rid)}/versions/${no}/download`);
+    if (!res.ok) throw new ApiError(res.status, `HTTP ${res.status}`);
+    const name = /filename="([^"]+)"/.exec(res.headers.get('Content-Disposition') || '')?.[1] || `report_v${no}.pptx`;
+    return { name, blob: await res.blob() };
+  },
   assetUrl: (rid, id) => `${BASE}${R(rid)}/assets/${id}`,
   // audit
   events: (rid) => get(`${R(rid)}/events`),
