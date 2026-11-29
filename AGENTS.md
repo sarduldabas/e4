@@ -29,6 +29,10 @@ The deck is built INSIDE a reference PowerPoint file, never drawn over it: the u
 - **Colours come from what the template shows.** `theme._visible_colors` reads the fills of the shapes on the master, on the layouts the slides use and on the slides (by area) and of the chart series;
   those win over the theme list, which many templates never edit. Neutrals (soft, line, muted, highlight) are tints of the template's own background, text and accent, and the text colour on a filled
   area is chosen by contrast. No colour of the default VW theme may appear in a template or previous-report deck (`test_a_template_deck_has_only_the_colours_of_the_template`). Never hard-code a colour in `render_pptx.py`.
+- **The deck is built inside the template file, and text goes into the template's own placeholders.** `reference.read` makes one prototype per layout the content slides use (body placeholders, region,
+  furniture). A text slide (one or two bullet blocks) takes the layout with that many body placeholders and the bullets are written into them with no font, size or colour set (only PowerPoint's
+  "shrink on overflow" scale when needed); other slides take the most used layout and fit their blocks into its content region. The template's cover and its closing slide (last, "Danke/Kontakt") are kept.
+  `fidelity.check(template, deck)` must return no problems: master, layouts and theme unchanged, every layout the template's, no foreign font, cover and closing in place.
 - One title size for all content slides of a deck (`Deck.unify_titles`); body text sizes are capped (bullets and callouts 22 px, tables 18 px) so slides look alike.
 
 ## Rules

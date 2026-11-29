@@ -165,6 +165,13 @@ def _template_art(prs) -> dict[int, set[str]]:
                     art.setdefault(1, set()).add(h)
     except Exception:  # noqa: BLE001
         pass
+    try:  # and everything on the closing slide (back cover, contact)
+        if len(slides) > 2 and reference.is_closing(slides[-1], len(slides) - 1, len(slides)):
+            for sh in _shapes(slides[-1].shapes):
+                if sh.shape_type == 13 and (h := _sha(sh)):
+                    art.setdefault(len(slides), set()).add(h)
+    except Exception:  # noqa: BLE001
+        pass
     return art
 
 

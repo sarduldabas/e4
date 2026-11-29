@@ -116,12 +116,16 @@ class Deck:
         self.template = bool(template)
         self.ref = reference.Reference()
         self.cover_open = False
+        self.closing_el = None
         if template:
             self.ref, self.prs = reference.of(template)
             ids = self.prs.slides._sldIdLst
             for i, sld in enumerate(list(ids)):
                 if i == self.ref.cover:  # the cover of the reference stays: its pictures and texts are part of the look
                     self.cover_open = True
+                    continue
+                if i == self.ref.closing:  # so does its closing slide (contact, thank you): it is moved to the end when the deck is saved
+                    self.closing_el = sld
                     continue
                 self.prs.part.drop_rel(sld.rId)
                 ids.remove(sld)
@@ -137,6 +141,7 @@ class Deck:
         self.has_ftr = any(f.kind == "edge" and f.ph == reference.PP_PLACEHOLDER.FOOTER for f in self.ref.furniture)
         self.has_num = any(f.kind == "edge" and f.ph == reference.PP_PLACEHOLDER.SLIDE_NUMBER for f in self.ref.furniture)
         self.n = 0
+        self.proto = None  # the prototype (layout of the reference) of the slide being built
         self._titles: list = []  # (title shape, shrunk size or None) of the content slides: one size for all of them in the end
 
     # ------------------------------------------------------------ layouts of the template
@@ -144,9 +149,9 @@ class Deck:
         ls = list(self.prs.slide_layouts)
         if not self.template:
             return ls[6] if len(ls) > 6 else ls[-1]  # blank
-        if kind == "content" and self.ref.layout:  # the layout the reference's own content slides use
+        if kind == "content" and self.ref.layout:  # the layout the reference's own content slides use (or the one of the prototype chosen for this slide)
             for l in ls:
-                if l.name == self.ref.layout:
+                if l.name == (self.proto.layout if self.proto else self.ref.layout):
                     return l
         def has(l, t):
             return any(str(p.placeholder_format.type).startswith(t) for p in l.placeholders)
@@ -209,6 +214,10 @@ class Deck:
         if spec.get("kind") == "title":
             return self.title_slide(spec)
         cv, c, L = self.cv, self.c, self.L
+        self.proto = self._proto_for(spec)
+        if self.proto:
+            cv.reg = self.proto.region
+        cv.fscale = 1.0  # titles are sized on their own, not by the content area of the slide before
         sl = self.prs.slides.add_slide(self._layout("content"))
         tx, ty, tw, th = cv.box(L["title_box"])
         t = sl.shapes.title
@@ -225,7 +234,9 @@ class Deck:
                         r.font.color.rgb = _rgb(own)
                     if self.font_h:
                         r.font.name = self.font_h
-            self._clear_placeholders(sl, [t])
+            texts = self._text_only(spec)
+            bodies = self._body_placeholders(sl, len(texts)) if texts else []
+            self._clear_placeholders(sl, [t] + bodies)
         else:
             if t is not None:
                 self._clear_placeholders(sl, [])
@@ -234,10 +245,17 @@ class Deck:
             tf = _frame(tb, anchor=MSO_ANCHOR.MIDDLE)
             _run(tf.paragraphs[0], spec["title"], size=spec["title_size"], color=title_color(self.theme, spec), bold=True, font=self.font_h, cv=cv)
         if self.template:
-            reference.add_furniture(sl, self.ref)
+            reference.add_furniture(sl, self.proto or self.ref)
         lay = L["layouts"][spec["layout"]]["slots"]
         cv.fscale = cv.region_scale()
         self._table_bottom = None
+        if self.template and t is not None and texts and len(bodies) == len(texts):
+            for ph, b in zip(bodies, texts):  # the template's own text frames: its font, size, bullets and colours are kept
+                self._fill_body(ph, b)
+            self._footer(sl, spec)
+            self._notes(sl, spec)
+            self.n += 1
+            return
         for b in spec["blocks"]:
             box = cv.slot(lay[b["slot"]])
             if b["type"] == "bullets" and spec["layout"] == "table-text" and self._table_bottom:
@@ -264,12 +282,95 @@ class Deck:
             size *= 0.93
         return None if size >= px else max(size, floor)
 
+    # ------------------------------------------------------------ the template's own text frames
+    def _proto_for(self, spec: dict):
+        """The layout of the reference that suits the slide: one body for a text slide, two bodies for two columns, else the layout most content slides use."""
+        protos = self.ref.protos
+        if not protos:
+            return None
+        n = len(self._text_only(spec))
+        if n:
+            fits = [p for p in protos.values() if len(p.body) == n] or ([p for p in protos.values() if len(p.body) >= 1] if n == 1 else [])
+            if fits:
+                return max(fits, key=lambda p: p.count)
+        return protos.get(self.ref.layout) or next(iter(protos.values()))
+
+    @staticmethod
+    def _text_only(spec: dict) -> list[dict]:
+        """The bullet blocks of a slide that has nothing else (one text, or two columns): they go into the template's body placeholders."""
+        blocks = spec.get("blocks") or []
+        if 1 <= len(blocks) <= 2 and all(b["type"] == "bullets" for b in blocks):
+            return sorted(blocks, key=lambda b: b["slot"])  # "bullets" before "bullets2"
+        return []
+
+    def _body_placeholders(self, sl, n: int) -> list:
+        from pptx.enum.shapes import PP_PLACEHOLDER
+        phs = [p for p in sl.placeholders if p.placeholder_format.type in (PP_PLACEHOLDER.BODY, PP_PLACEHOLDER.OBJECT)
+               and (p.width or 0) >= self.prs.slide_width * 0.15 and (p.height or 0) >= self.prs.slide_height * 0.15]
+        phs = sorted(phs, key=lambda p: (int(p.left or 0) // max(1, int(self.prs.slide_width * 0.05)), int(p.top or 0)))
+        return phs[:n] if len(phs) >= n else []
+
+    def _body_pt(self, ph) -> float:
+        """The size the template gives the first level of this body placeholder (28 pt when it says nothing)."""
+        try:
+            lay = ph.part.slide.slide_layout
+            for lp in lay.placeholders:
+                if lp.placeholder_format.idx == ph.placeholder_format.idx:
+                    v = lp._element.xpath(".//a:lstStyle/a:lvl1pPr/a:defRPr/@sz")
+                    if v:
+                        return int(v[0]) / 100
+            v = lay.slide_master._element.xpath(".//p:txStyles/p:bodyStyle/a:lvl1pPr/a:defRPr/@sz")
+            if v:
+                return int(v[0]) / 100
+        except Exception:  # noqa: BLE001
+            pass
+        return 28.0
+
+    def _fill_body(self, ph, b: dict) -> None:
+        """Writes the bullets into a body placeholder of the template and sets nothing about how they look: font, size, bullets, indents and colours are the template's.
+        Only when the text would not fit is the whole frame scaled down (PowerPoint's own 'shrink text on overflow')."""
+        from pptx.enum.text import MSO_AUTO_SIZE
+        cv = self.cv
+        tf = ph.text_frame
+        first = True
+        for it in b["items"]:
+            p = tf.paragraphs[0] if first else tf.add_paragraph()
+            first = False
+            if it.get("heading"):  # the title of a section that shares the slide: no bullet, bold
+                pPr = p._p.get_or_add_pPr()
+                pPr.set("marL", "0")
+                pPr.set("indent", "0")
+                etree.SubElement(pPr, f"{{{NS['a']}}}buNone")
+                r = p.add_run()
+                r.text = it["text"]
+                r.font.bold = True
+                continue
+            p.level = min(int(it.get("level") or 0), 1)
+            p.add_run().text = it["text"]
+        pt = self._body_pt(ph)
+        px = pt / (0.75 * cv.sy / 9525)
+        w, h = (ph.width or 0) / cv.sx, (ph.height or 0) / cv.sy
+        sizes, v = [], px
+        while v >= px * 0.55:
+            sizes.append(max(8, round(v)))
+            v *= 0.93
+        size, fits = fit.bullets_size([i["text"] for i in b["items"]], w, h, sizes=tuple(dict.fromkeys(sizes)))
+        scale = max(0.55, min(1.0, size / px))
+        if scale < 0.98:
+            tf.auto_size = MSO_AUTO_SIZE.TEXT_TO_FIT_SHAPE
+            na = tf._txBody.bodyPr.find(f"{{{NS['a']}}}normAutofit")
+            if na is not None:
+                na.set("fontScale", str(int(scale * 20) * 5000))
+                if scale < 0.8:
+                    na.set("lnSpcReduction", "10000")
+
     def unify_titles(self) -> None:
         """Slide titles of one deck have one size: the smallest any of the long action titles needed (a short title next to long ones must not be bigger)."""
         sizes = [sz for _, sz in self._titles if sz]
         if not sizes:
             return
         size = min(sizes)
+        self.cv.fscale = 1.0
         for t, sz in self._titles:
             if sz == size:
                 continue
@@ -335,8 +436,43 @@ class Deck:
             sl.notes_slide.notes_text_frame.text = text
 
     # ------------------------------------------------------------ blocks
+    def _template_size(self, sl, b, box) -> int | None:
+        """In a template deck loose bullets (next to a chart, in a second column) are as big as the template's body text allows: its body size is the ceiling,
+        and they shrink only as far as the box needs. None when the template says nothing."""
+        cv = self.cv
+        bodies = [p for p in sl.slide_layout.placeholders if p.placeholder_format.type in (2, 7)]  # BODY, OBJECT
+        if not bodies:
+            return None
+        pt = self._body_pt_of_layout(sl.slide_layout, bodies[0].placeholder_format.idx)
+        px = pt / (0.75 * cv.sy / 9525) / max(cv.fscale, 0.01)
+        sizes, v = [], px * 0.85
+        while v >= 12:
+            sizes.append(round(v))
+            v *= 0.93
+        size, _ = fit.bullets_size([i["text"] for i in b["items"]], int(box[2]) / cv.sx / max(cv.fscale, 0.01), int(box[3]) / cv.sy / max(cv.fscale, 0.01), sizes=tuple(dict.fromkeys(sizes)) or (12,))
+        return size
+
+    @staticmethod
+    def _body_pt_of_layout(lay, idx) -> float:
+        try:
+            for lp in lay.placeholders:
+                if lp.placeholder_format.idx == idx:
+                    v = lp._element.xpath(".//a:lstStyle/a:lvl1pPr/a:defRPr/@sz")
+                    if v:
+                        return int(v[0]) / 100
+            v = lay.slide_master._element.xpath(".//p:txStyles/p:bodyStyle/a:lvl1pPr/a:defRPr/@sz")
+            if v:
+                return int(v[0]) / 100
+        except Exception:  # noqa: BLE001
+            pass
+        return 28.0
+
     def _bullets(self, sl, b, box, raw):
         cv, c = self.cv, self.c
+        if self.template:
+            ts = self._template_size(sl, b, box)
+            if ts:
+                b = {**b, "size": ts}
         tb = sl.shapes.add_textbox(*box)
         tf = _frame(tb, margin=fit.PAD * cv.sx * 0.6)
         for i, it in enumerate(b["items"]):
@@ -543,6 +679,10 @@ class Deck:
             sld = ids[0]
             self.prs.part.drop_rel(sld.rId)
             ids.remove(sld)
+        if self.closing_el is not None:
+            ids = self.prs.slides._sldIdLst
+            ids.remove(self.closing_el)
+            ids.append(self.closing_el)
         out = io.BytesIO()
         self.prs.save(out)
         return out.getvalue()

@@ -192,3 +192,37 @@ def test_key_figures_stay_short_and_titles_share_one_size():
     out = Presentation(io.BytesIO(build_pptx(specs, template=make_branded_deck())))
     sizes = {r.font.size for s in list(out.slides)[1:] for r in s.shapes.title.text_frame.paragraphs[0].runs if r.font.size}
     assert len(sizes) <= 1
+
+
+def test_text_goes_into_the_templates_own_placeholders_and_the_deck_is_still_the_template():
+    """Bullets of a text slide are written into the template's body placeholder: no font, size or colour is set on them. Master, layouts and theme stay byte-for-byte the same
+    (canonical XML), the cover keeps its picture, and no font appears that the template does not use."""
+    from make_test_kit import make_template  # noqa: E402
+    from app.core.slides import fidelity
+    tpl = make_template()
+    text = normalise({"layout": "bullets", "title": "Option C ist die Empfehlung", "blocks": [{"slot": "bullets", "type": "bullets", "items": [
+        {"text": "Option C kostet 11,5 Mio. EUR", "claim_ids": []}, {"text": "Inbetriebnahme im dritten Quartal 2027", "claim_ids": [], "level": 1}]}]}, "de")[0]
+    two = normalise({"layout": "two-column", "title": "Chancen und Risiken", "blocks": [
+        {"slot": "bullets", "type": "bullets", "items": [{"text": "Chance", "claim_ids": []}]}, {"slot": "bullets2", "type": "bullets", "items": [{"text": "Risiko", "claim_ids": []}]}]}, "de")[0]
+    data = build_pptx(_specs()[:1] + [text, two], template=tpl)
+    out = Presentation(io.BytesIO(data))
+    body = [sh for sh in out.slides[1].placeholders if sh.placeholder_format.idx == 1]
+    assert body and "Option C kostet" in body[0].text_frame.text
+    assert all(r.font.size is None and r.font.name is None and r.font.color.type is None for p in body[0].text_frame.paragraphs for r in p.runs)  # the template decides how it looks
+    assert [p.level for p in body[0].text_frame.paragraphs] == [0, 1]
+    assert fidelity.check(tpl, data) == []
+
+
+def test_the_closing_slide_of_a_template_stays_last_and_slides_use_the_layout_that_fits():
+    from app.core.slides import fidelity
+    tpl = make_branded_deck()
+    prs = Presentation(io.BytesIO(tpl))
+    last = prs.slides.add_slide(prs.slide_layouts[0])
+    last.shapes.title.text = "Vielen Dank"
+    buf = io.BytesIO()
+    prs.save(buf)
+    tpl = buf.getvalue()
+    data = build_pptx(_specs(), template=tpl)
+    out = Presentation(io.BytesIO(data))
+    assert [s.shapes.title.text_frame.text for s in out.slides][-1] == "Vielen Dank" and len(out.slides) == 4
+    assert fidelity.check(tpl, data) == []

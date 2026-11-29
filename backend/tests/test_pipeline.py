@@ -144,7 +144,8 @@ def test_deck_is_built_from_approved_claims_with_sources_and_native_chart(case):
     assert d["has_file"] and all(b["claim_ids"] for s in d["slides"] if s["kind"] in ("content", "summary") for b in s["bullets"])
     prs = Presentation(io.BytesIO(c.get(f"{base}/deck/download").content))
     shared = sum(1 for s in d["slides"] if s["shares_with_next"])
-    assert len(prs.slides) == len(d["slides"]) - shared == d["export"]["slides"]
+    assert len(prs.slides) - 1 == len(d["slides"]) - shared == d["export"]["slides"]  # the template's closing slide ("Vielen Dank") is kept, at the end
+    assert prs.slides[len(prs.slides) - 1].shapes.title.text_frame.text == "Vielen Dank"
     assert any(getattr(sh, "has_chart", False) and sh.has_chart for s in prs.slides for sh in s.shapes)
     notes = " ".join(s.notes_slide.notes_text_frame.text for s in prs.slides if s.has_notes_slide)
     assert "Belege:" in notes

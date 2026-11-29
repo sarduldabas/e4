@@ -6,8 +6,11 @@ finds the things a layout alone does not carry, so nothing of the original is lo
   cover      the first slide when it is a title slide (with its pictures, logos, extra text): it is kept and only its title and subtitle are replaced
   layout     the layout the content slides of the reference use most often (the new content slides use it too)
   region     the area of that layout where content goes (its body placeholder), the slots of our layouts are fitted into it
-  furniture  things that sit on the slides themselves and repeat on most content slides: a logo, a coloured band, a "Confidential" label,
-             the footer and the slide number. They are copied to every new slide.
+  closing    the last slide when it is a closing / contact / thank-you slide: it is kept as it is, at the end
+  protos     one prototype per layout the content slides use (a body, two columns, ...): its placeholders, its region and its furniture. A new slide
+             takes the prototype that fits what it says, so text goes into the template's own placeholders and keeps the template's look
+  furniture  things that sit on the slides themselves and repeat on most content slides of a layout: a logo, a coloured band, a "Confidential"
+             label, the footer and the slide number. They are copied to every new slide of that layout.
 
 Nothing here decides what the report says. It only decides where it goes and what stays around it.
 """
@@ -15,6 +18,7 @@ from __future__ import annotations
 
 import copy
 import io
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 
@@ -42,8 +46,20 @@ class Furniture:
 
 
 @dataclass
+class Proto:
+    """What the content slides of one layout of the reference look like."""
+    layout: str
+    count: int = 0  # how many content slides of the reference use it
+    body: list = field(default_factory=list)  # (left, top, w, h) of its body placeholders, left to right
+    region: tuple[int, int, int, int] | None = None
+    furniture: list = field(default_factory=list)
+
+
+@dataclass
 class Reference:
     cover: int | None = None  # index of the cover slide to keep
+    closing: int | None = None  # index of the closing slide to keep (the last one)
+    protos: dict = field(default_factory=dict)  # layout name -> Proto
     layout: str | None = None  # name of the layout the content slides use
     region: tuple[int, int, int, int] | None = None  # x, y, w, h (EMU) where content goes
     furniture: list[Furniture] = field(default_factory=list)
@@ -91,6 +107,25 @@ def _layout_is_title(layout) -> bool:
     return PP_PLACEHOLDER.CENTER_TITLE in types or (PP_PLACEHOLDER.SUBTITLE in types)
 
 
+CLOSING_RE = re.compile(r"\b(?:dank|thank|kontakt|contact|schluss|closing)|\b(?:fragen|questions|ende|the end|merci|back cover|rückseite|abbinder|q&a)\b")
+
+
+def is_closing(slide, index: int, n: int) -> bool:
+    """The last slide of the reference when it is built like a back cover: a closing word in its title or layout, or a title-slide layout with hardly any text; never one with a table or chart."""
+    if index != n - 1 or index == 0 or slide._element.get("show") == "0":
+        return False
+    words = 0
+    for sh in slide.shapes:
+        if (getattr(sh, "has_chart", False) and sh.has_chart) or (getattr(sh, "has_table", False) and sh.has_table):
+            return False
+        words += len(_text(sh).split())
+    title = _text(slide.shapes.title).lower() if slide.shapes.title is not None else ""
+    name = (slide.slide_layout.name or "").lower()
+    if words <= 60 and bool(CLOSING_RE.search(title) or CLOSING_RE.search(name)):
+        return True
+    return _layout_is_title(slide.slide_layout) and words <= 25
+
+
 def _sig(sh) -> tuple:
     return (str(sh.shape_type), round((sh.left or 0) / 20000), round((sh.top or 0) / 20000), round((sh.width or 0) / 20000), round((sh.height or 0) / 20000), _text(sh)[:30])
 
@@ -109,6 +144,72 @@ def _region(layout, W: int, H: int) -> tuple[int, int, int, int] | None:
     return left, top, int(W - 2 * left), int(H * 0.93 - top)
 
 
+def _body_boxes(layout, W: int, H: int) -> list[tuple[int, int, int, int]]:
+    """The body / content placeholders of a layout that are big enough to carry text, left to right."""
+    out = [(int(p.left), int(p.top), int(p.width), int(p.height)) for p in layout.placeholders
+           if _ph_type(p) in BODIES and p.width and p.height and p.width >= W * 0.15 and p.height >= H * 0.15]
+    return sorted(out, key=lambda b: (b[0] // max(1, int(W * 0.05)), b[1]))
+
+
+def _furniture(slides: list, layout, region, W: int, H: int, ref: Reference) -> list[Furniture]:
+    """What sits on the slides of one layout besides their content: shapes that repeat on at least half of them (on every one when there is only one),
+    which are not content (a table, a chart, a big picture, a text in the content area) and not placeholders."""
+    seen: Counter = Counter()
+    first: dict[tuple, object] = {}
+    edge: dict[object, object] = {}
+    for s in slides:
+        done = set()
+        for sh in s.shapes:
+            t = _ph_type(sh)
+            if t in EDGE:
+                if t not in edge:
+                    edge[t] = sh
+                continue
+            if t is not None or sh.width is None or sh.height is None:
+                continue
+            if (getattr(sh, "has_chart", False) and sh.has_chart) or (getattr(sh, "has_table", False) and sh.has_table):
+                continue
+            if region and len(slides) == 1 and _overlap(sh, region) > 0.5:  # a lone slide: what lies in the content area is its example content
+                continue
+            sig = _sig(sh)
+            if sig in done:
+                continue
+            done.add(sig)
+            seen[sig] += 1
+            first.setdefault(sig, sh)
+    need = 1 if len(slides) == 1 else max(2, -(-len(slides) // 2))
+    out: list[Furniture] = []
+    for sig, n in seen.most_common():
+        if n < need or len(out) >= MAX_FURNITURE:
+            continue
+        sh = first[sig]
+        if (sh.width or 0) * (sh.height or 0) > W * H * 0.35:  # large pictures and big text boxes are content, not furniture
+            continue
+        if sh.shape_type == MSO_SHAPE_TYPE.PICTURE:
+            try:
+                out.append(Furniture("pic", int(sh.left), int(sh.top), int(sh.width), int(sh.height), blob=sh.image.blob))
+            except Exception:  # noqa: BLE001
+                ref.warnings.append("a repeated picture could not be copied")
+        elif not _has_rel(sh._element):
+            out.append(Furniture("xml", int(sh.left), int(sh.top), int(sh.width), int(sh.height), element=copy.deepcopy(sh._element)))
+        else:
+            ref.warnings.append("a repeated shape with embedded media was left out")
+    for t, sh in edge.items():
+        out.append(Furniture("edge", element=copy.deepcopy(sh._element), ph=t))
+    return out
+
+
+def _overlap(sh, region) -> float:
+    """Share of the shape that lies inside the region."""
+    rx, ry, rw, rh = region
+    l, t, w, h = int(sh.left or 0), int(sh.top or 0), int(sh.width or 0), int(sh.height or 0)
+    if w <= 0 or h <= 0:
+        return 0.0
+    ix = max(0, min(l + w, rx + rw) - max(l, rx))
+    iy = max(0, min(t + h, ry + rh) - max(t, ry))
+    return ix * iy / (w * h)
+
+
 def read(prs) -> Reference:
     """Reads an opened Presentation (before any slide is dropped)."""
     ref = Reference()
@@ -118,57 +219,23 @@ def read(prs) -> Reference:
         return ref
     if is_cover(slides[0], 0, _layout_is_title(slides[0].slide_layout)):
         ref.cover = 0
-    content = [(i, s) for i, s in enumerate(slides) if i != ref.cover and s._element.get("show") != "0"]
+    if is_closing(slides[-1], len(slides) - 1, len(slides)) and ref.cover != len(slides) - 1:
+        ref.closing = len(slides) - 1
+    content = [(i, s) for i, s in enumerate(slides) if i not in (ref.cover, ref.closing) and s._element.get("show") != "0"]
     ref.has_summary = any(any(k in (_text(s.shapes.title) if s.shapes.title is not None else "").lower() for k in ("zusammenfassung", "summary", "management")) for _, s in content)
     ref.has_decision = any(any(k in (_text(s.shapes.title) if s.shapes.title is not None else "").lower() for k in ("beschluss", "decision", "resolution", "entscheidung")) for _, s in content)
     if not content:
         return ref
-    names = Counter(s.slide_layout.name for _, s in content)
-    ref.layout = names.most_common(1)[0][0]
-    layout = next(s.slide_layout for _, s in content if s.slide_layout.name == ref.layout)
-    ref.region = _region(layout, W, H)
-
-    # what repeats on the content slides themselves
-    seen: Counter = Counter()
-    first: dict[tuple, object] = {}
-    edge: dict[object, object] = {}
+    groups: dict[str, list] = {}
     for _, s in content:
-        done = set()
-        for sh in s.shapes:
-            t = _ph_type(sh)
-            if t in EDGE:
-                if s.slide_layout.name == ref.layout and t not in edge:
-                    edge[t] = sh
-                continue
-            if t is not None or sh.width is None or sh.height is None:
-                continue
-            if getattr(sh, "has_chart", False) and sh.has_chart or getattr(sh, "has_table", False) and sh.has_table:
-                continue
-            sig = _sig(sh)
-            if sig in done:
-                continue
-            done.add(sig)
-            seen[sig] += 1
-            first.setdefault(sig, sh)
-    need = max(2, -(-len(content) // 2))  # on at least half of the content slides
-    for sig, n in seen.most_common():
-        if n < need or len(ref.furniture) >= MAX_FURNITURE:
-            continue
-        sh = first[sig]
-        # large pictures and big text boxes are content, not furniture
-        if (sh.width or 0) * (sh.height or 0) > W * H * 0.35:
-            continue
-        if sh.shape_type == MSO_SHAPE_TYPE.PICTURE:
-            try:
-                ref.furniture.append(Furniture("pic", int(sh.left), int(sh.top), int(sh.width), int(sh.height), blob=sh.image.blob))
-            except Exception:  # noqa: BLE001
-                ref.warnings.append("a repeated picture could not be copied")
-        elif not _has_rel(sh._element):
-            ref.furniture.append(Furniture("xml", int(sh.left), int(sh.top), int(sh.width), int(sh.height), element=copy.deepcopy(sh._element)))
-        else:
-            ref.warnings.append("a repeated shape with embedded media was left out")
-    for t, sh in edge.items():
-        ref.furniture.append(Furniture("edge", element=copy.deepcopy(sh._element), ph=t))
+        groups.setdefault(s.slide_layout.name, []).append(s)
+    for name, group in groups.items():
+        layout = group[0].slide_layout
+        region = _region(layout, W, H)
+        ref.protos[name] = Proto(layout=name, count=len(group), body=_body_boxes(layout, W, H), region=region, furniture=_furniture(group, layout, region, W, H, ref))
+    ref.layout = max(groups, key=lambda k: len(groups[k]))
+    main = ref.protos[ref.layout]
+    ref.region, ref.furniture = main.region, main.furniture
     return ref
 
 
@@ -232,8 +299,8 @@ def _fresh_ids(tree, el) -> None:
         nxt += 1
 
 
-def add_furniture(slide, ref: Reference) -> None:
-    """Copies what repeats on the reference's content slides onto a new content slide (behind the content)."""
+def add_furniture(slide, ref) -> None:
+    """Copies what repeats on the reference's content slides of this layout (ref: a Proto, or the Reference itself) onto a new content slide, behind the content."""
     tree = slide.shapes._spTree
     at = 2
     layout_edge = {}
