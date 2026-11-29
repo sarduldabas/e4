@@ -856,3 +856,10 @@ def test_brief_fast_answer_uses_rules_only_and_the_model_fills_in_what_rules_mis
     assert Llm.calls == 0 and quick.understood.web is False
     full = ag.assess(req)
     assert Llm.calls == 1 and (full.understood.audience, full.understood.decision) == ("Aufsichtsrat", "Budget freigeben")
+
+
+def test_edit_planner_passes_a_table_style_on_as_a_look_change():
+    from app.agents.edit_planner import EditPlanner
+    answer = {"ops": [{"op": "set_style", "style": {"table": {"look": "grid", "header_color": "teal"}}}], "notes": []}
+    out = AgentRunner(Scripted(answer)).run(EditPlanner(), _plan_input("gib mir einen anderen Tabellenstil", scope="slide")).output
+    assert [o.op for o in out.ops] == ["set_style"] and out.ops[0].style.table == {"look": "grid", "header_color": "teal"}

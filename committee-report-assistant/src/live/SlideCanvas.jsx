@@ -219,6 +219,11 @@ function Callout({ b, box, th, edit }) {
   );
 }
 
+/** White or near-black text, whichever reads better on this fill. */
+function readableOn(hex) {
+  const h = (hex || '#000000').replace('#', ''); const lin = [0, 2, 4].map((i) => { const x = parseInt(h.slice(i, i + 2), 16) / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2] > 0.45 ? '#111111' : '#FFFFFF';
+}
 const isNum = (t) => { const x = t.replace(/[.,\s%−+-]/g, ''); return x.length > 0 && /^\d+$/.test(x); };
 function Table({ b, box, th, edit }) {
   const cols = (b.header[0] !== undefined ? b.header.length : b.rows[0].length);
@@ -226,16 +231,19 @@ function Table({ b, box, th, edit }) {
   const wsum = b.widths.reduce((a, v) => a + v, 0) || 1;
   const setCell = (ri, ci, v) => edit?.((s) => { s.rows = s.rows.map((r, i) => (i === ri ? r.map((c, j) => (j === ci ? v : c)) : r)); });
   const setHead = (ci, v) => edit?.((s) => { s.header = s.header.map((c, j) => (j === ci ? v : c)); });
-  const cell = { padding: '7px 8px', borderBottom: `0.5px solid ${th.colors.line}`, fontSize: b.size, verticalAlign: 'middle', lineHeight: 1.25 };
+  const tl = th.table || {}; const look = tl.look || 'striped';
+  const headFill = tl.header_color || th.colors.primary;
+  const cell = { padding: '7px 8px', borderBottom: `0.5px solid ${th.colors.line}`, fontSize: b.size, verticalAlign: 'middle', lineHeight: 1.25, ...(look === 'grid' ? { border: `0.5px solid ${th.colors.line}` } : {}) };
+  const head = look === 'minimal' ? { background: th.colors.bg, color: headFill, borderBottom: `2.25px solid ${headFill}` } : { background: headFill, color: tl.header_color ? readableOn(tl.header_color) : th.colors.on_primary };
   return (
     <div style={{ position: 'absolute', left: box.x, top: box.y, width: box.w, height: box.h, overflow: 'hidden', fontFamily: th.fonts.body }}>
       <table style={{ width: '100%', borderCollapse: 'collapse', tableLayout: 'fixed' }}>
         <colgroup>{b.widths.map((w, i) => <col key={i} style={{ width: `${(w / wsum) * 100}%` }} />)}</colgroup>
-        {b.header.length > 0 && <thead><tr>{b.header.map((h, ci) => <th key={ci} style={{ ...cell, background: th.colors.primary, color: th.colors.on_primary, textAlign: numcol[ci] && ci > 0 ? 'right' : 'left', fontWeight: 700 }}><Ed tag="span" editable={!!edit} value={h} onCommit={(v) => setHead(ci, v)} /></th>)}</tr></thead>}
+        {b.header.length > 0 && <thead><tr>{b.header.map((h, ci) => <th key={ci} style={{ ...cell, ...head, textAlign: numcol[ci] && ci > 0 ? 'right' : 'left', fontWeight: 700 }}><Ed tag="span" editable={!!edit} value={h} onCommit={(v) => setHead(ci, v)} /></th>)}</tr></thead>}
         <tbody>
           {b.rows.map((r, ri) => {
             const hl = b.highlight_row === ri;
-            return <tr key={ri} style={{ background: hl ? (th.colors.highlight || '#E3F4FD') : ri % 2 ? th.colors.soft : th.colors.bg }}>
+            return <tr key={ri} style={{ background: hl ? (th.colors.highlight || '#E3F4FD') : look === 'striped' && ri % 2 ? th.colors.soft : th.colors.bg }}>
               {r.map((c, ci) => <td key={ci} style={{ ...cell, color: th.colors.text, textAlign: numcol[ci] && ci > 0 ? 'right' : 'left', fontWeight: hl || ci === 0 ? 700 : 400 }}><Ed tag="span" editable={!!edit} value={c} onCommit={(v) => setCell(ri, ci, v)} /></td>)}
             </tr>;
           })}
@@ -282,6 +290,9 @@ export default function SlideCanvas({ spec, layouts, theme, page, lang = 'de', r
     return () => ro.disconnect();
   }, [layouts]);
   const th = { ...theme, colors: { ...theme.colors }, fonts: theme.fonts, palette: theme.palette };
+  // this slide's own look on top of the deck's (the same rule as the PowerPoint file): its main colour (table header, key figures) and its table style
+  if (spec.style?.primary_color) { th.colors.primary = spec.style.primary_color; th.colors.on_primary = readableOn(spec.style.primary_color); }
+  th.table = { ...(theme.table || {}), ...(spec.style?.table || {}) };
   const L = layouts.layouts[spec.layout];
   const V = theme.view || null; // the committee's template, drawn from its own shapes (see the top of this file)
   const P = V ? (V.protos[tview?.proto] || V.protos[V.default] || Object.values(V.protos)[0] || null) : null;

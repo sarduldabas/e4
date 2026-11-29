@@ -15,7 +15,7 @@ from pptx.util import Emu, Pt
 from . import fit, reference
 from .spec import layouts
 from .style import footer_parts, title_color
-from .theme import theme_of
+from .theme import on_color, theme_of
 
 NS = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main"}
 TONES = {"decision": "primary", "info": "accent", "warn": "warn", "good": "good"}
@@ -211,6 +211,19 @@ class Deck:
         self.n += 1
 
     def slide(self, spec: dict) -> None:
+        """One slide, with its own look on top of the deck's: its main colour (table header, key figures) and its table style."""
+        st = spec.get("style") or {}
+        base_c, base_t = self.c, getattr(self, "tbl", {})
+        if spec.get("kind") != "title":
+            if st.get("primary_color"):
+                self.c = {**base_c, "primary": st["primary_color"], "on_primary": on_color(st["primary_color"])}
+            self.tbl = {**(self.theme.get("table") or {}), **(st.get("table") or {})}
+        try:
+            self._slide(spec)
+        finally:
+            self.c, self.tbl = base_c, base_t
+
+    def _slide(self, spec: dict) -> None:
         if spec.get("kind") == "title":
             return self.title_slide(spec)
         cv, c, L = self.cv, self.c, self.L
@@ -517,6 +530,8 @@ class Deck:
 
     def _table(self, sl, b, box, raw):
         cv, c = self.cv, self.c
+        tstyle = getattr(self, "tbl", None) or {}
+        look = tstyle.get("look", "striped")
         rows = ([b["header"]] if b["header"] else []) + b["rows"]
         cols = len(rows[0])
         gf = sl.shapes.add_table(len(rows), cols, *box)
@@ -547,21 +562,34 @@ class Deck:
                 cell.margin_top = cell.margin_bottom = Emu(int(5 * cv.sy))
                 cell.vertical_anchor = MSO_ANCHOR.MIDDLE
                 cell.fill.solid()
-                cell.fill.fore_color.rgb = _rgb(c["primary"] if is_head else c.get("highlight", "#E3F4FD") if hl else c["soft"] if data_i % 2 == 1 else c["bg"])
+                head_fill = tstyle.get("header_color") or c["primary"]
+                if is_head and look == "minimal":
+                    fill, ink = c["bg"], head_fill
+                elif is_head:
+                    fill, ink = head_fill, on_color(head_fill) if tstyle.get("header_color") else c["on_primary"]
+                else:
+                    fill = c.get("highlight", "#E3F4FD") if hl else c["soft"] if (look == "striped" and data_i % 2 == 1) else c["bg"]
+                    ink = c["text"]
+                cell.fill.fore_color.rgb = _rgb(fill)
                 tf = cell.text_frame
                 tf.word_wrap = True
                 p = tf.paragraphs[0]
                 txt = row[ci]
                 p.alignment = PP_ALIGN.RIGHT if numcol[ci] and ci > 0 else PP_ALIGN.LEFT
-                _run(p, txt, size=b["size"], color=c["on_primary"] if is_head else c["text"], bold=is_head or hl or ci == 0, font=self.font_b, cv=cv)
-                self._cell_border(cell, c["line"])
+                _run(p, txt, size=b["size"], color=ink, bold=is_head or hl or ci == 0, font=self.font_b, cv=cv)
+                if look == "grid":
+                    self._cell_border(cell, c["line"], ("lnL", "lnR", "lnT", "lnB"))
+                elif is_head and look == "minimal":
+                    self._cell_border(cell, head_fill, ("lnB",), 28575)
+                else:
+                    self._cell_border(cell, c["line"])
 
     @staticmethod
-    def _cell_border(cell, color: str):
+    def _cell_border(cell, color: str, sides=("lnB",), width: int = 6350):
         tcPr = cell._tc.get_or_add_tcPr()
-        for side in ("lnB",):
+        for side in sides:
             ln = etree.SubElement(tcPr, f"{{{NS['a']}}}{side}")
-            ln.set("w", "6350")
+            ln.set("w", str(width))
             sf = etree.SubElement(ln, f"{{{NS['a']}}}solidFill")
             etree.SubElement(sf, f"{{{NS['a']}}}srgbClr").set("val", color.lstrip("#").upper())
         # schema order: borders before fill

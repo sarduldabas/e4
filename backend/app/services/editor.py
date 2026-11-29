@@ -136,6 +136,10 @@ def _slide_style_patch(patch: dict) -> tuple[dict, list[str]]:
     c = next((colors[k] for k in SLIDE_STYLE_COLORS if colors.get(k)), None)
     if c:
         out["title_color"] = c
+    if colors.get("primary"):
+        out["primary_color"] = colors["primary"]  # "a different colour" for a slide: headline, table header and key figures
+    if patch.get("table"):
+        out["table"] = patch["table"]
     ft = patch.get("footer") or {}
     if ft.get("show") is False:
         out["hide_footer"] = True
@@ -162,7 +166,7 @@ def _set_style(ctx: Context, rid: str, op: dict, scope: str, allowed: list[str],
             r.deck_style = merge_style(r.deck_style, patch) or None
             for x in rows:  # a look chosen for the whole deck replaces what single slides had chosen for the same thing
                 st = clean_slide_style((x.spec or {}).get("style"))
-                drop = (["title_color"] if "title" in patch.get("colors", {}) or "primary" in patch.get("colors", {}) else []) + \
+                drop = (["title_color"] if "title" in patch.get("colors", {}) or "primary" in patch.get("colors", {}) else []) + (["primary_color"] if "primary" in patch.get("colors", {}) else []) + (["table"] if patch.get("table") else []) + \
                        (["hide_footer"] if "show" in patch.get("footer", {}) else []) + (["hide_page_number"] if "page_number" in patch.get("footer", {}) else [])
                 if any(k in st for k in drop):
                     spec = copy.deepcopy(x.spec)
@@ -187,6 +191,8 @@ def _set_style(ctx: Context, rid: str, op: dict, scope: str, allowed: list[str],
             for k, v in slide_patch.items():
                 if v is False:
                     st.pop(k, None)
+                elif k == "table":
+                    st["table"] = {**st.get("table", {}), **v}  # a new header colour keeps the look chosen before, and the other way round
                 else:
                     st[k] = v
             if st:

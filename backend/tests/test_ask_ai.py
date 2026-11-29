@@ -150,3 +150,31 @@ def test_numbers_that_are_in_no_evidence_are_not_written_onto_a_slide(case):
     r = c.post(f"{base}/deck/ask", json={"text": "put a saving in the title", "scope": "slide", "slide_id": s1["id"]}).json()
     after = next(s for s in deck(c, base)["slides"] if s["id"] == s1["id"])
     assert "987654321" not in after["title"] and "987654321" not in str(after["spec"]["blocks"])
+
+
+def test_table_look_and_a_slides_main_colour_are_carried_out_on_that_slide_and_show_in_the_file(case):
+    """"A different style of table" and "a different colour" on one slide: the table header, the key figures and the headline of THAT slide change (nothing else), also in the PowerPoint file."""
+    c, rid, base = case
+    research(c, base)
+    ctx = c.app.state.ctx
+    d0 = deck(c, base)
+    s1, s2 = content_slides(d0)[:2]
+    Script(ctx, {"ops": [{"op": "set_style", "style": {"table": {"look": "grid", "header_color": "teal"}, "colors": {"primary": "#1E8E5A"}}}], "notes": []})
+    r = c.post(f"{base}/deck/ask", json={"text": "give this table another style and colour", "scope": "slide", "slide_id": s1["id"]}).json()
+    assert r["mode"] == "done" and r["changed"] and not r["needs"]
+    d = deck(c, base)
+    a, b = (next(s for s in d["slides"] if s["id"] == i) for i in (s1["id"], s2["id"]))
+    assert a["spec"]["style"] == {"title_color": "#1E8E5A", "primary_color": "#1E8E5A", "table": {"look": "grid", "header_color": "#0F8B8D"}}
+    assert "style" not in b["spec"] and d["style"] == {}
+    # a second request keeps what was chosen before: the look changes, the header colour stays
+    Script(ctx, {"ops": [{"op": "set_style", "style": {"table": {"look": "minimal"}}}], "notes": []})
+    c.post(f"{base}/deck/ask", json={"text": "minimal table", "scope": "slide", "slide_id": s1["id"]})
+    a = next(s for s in deck(c, base)["slides"] if s["id"] == s1["id"])
+    assert a["spec"]["style"]["table"] == {"look": "minimal", "header_color": "#0F8B8D"}
+    assert c.get(f"{base}/deck/download").status_code == 200
+    # for the whole deck: the deck style holds it and replaces what single slides chose
+    Script(ctx, {"ops": [{"op": "set_style", "style": {"table": {"look": "plain"}}}], "notes": []})
+    c.post(f"{base}/deck/ask", json={"text": "all tables plain", "scope": "deck"})
+    d = deck(c, base)
+    assert d["style"]["table"] == {"look": "plain"} and d["theme"]["table"] == {"look": "plain"}
+    assert "table" not in (next(s for s in d["slides"] if s["id"] == s1["id"])["spec"].get("style") or {})

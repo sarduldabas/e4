@@ -37,6 +37,7 @@ class StylePatch(BaseModel):
     """Looks. Colours as hex ("#1E8E5A") or a plain colour word; fonts by name. Leave out what stays as it is."""
     colors: dict[str, str] = Field(default_factory=dict)  # keys: title (the slide headlines), primary (main brand colour: titles, key figures, table headers, title slide), accent, text, muted
     fonts: dict[str, str] = Field(default_factory=dict)  # keys: heading, body
+    table: dict[str, str] = Field(default_factory=dict)  # keys: look (striped | plain | grid | minimal), header_color (hex or colour word)
     footer: dict[str, bool | str] = Field(default_factory=dict)  # keys: show (whole footer), source_line (sources text on the left), page_number: true/false; text: own footer text
 
 
@@ -99,12 +100,16 @@ OPERATIONS
 - "delete_slides": remove the slides in "slide_ids".
 - "move_slide": move "slide_id" to "to_index" (1-based position in the deck).
 - "set_style": looks. "style" holds only what changes: "colors" (keys title = the slide headlines, primary = the main brand colour for titles, key figures, table
-  headers and the title slide, accent, text, muted; value a hex like "#1E8E5A" or a plain colour word), "fonts" (heading, body; a common font name), "footer"
+  headers and the title slide, accent, text, muted; value a hex like "#1E8E5A" or a plain colour word; for ONE slide "primary" recolours its headline, its table header and
+  its key figures), "table" (how tables look: "look" = striped (filled header, every second row tinted) | plain (filled header, thin lines) | grid (lines around every
+  cell) | minimal (no fill, coloured header text with a line below); "header_color" = the colour of the table header; "a different style of table" = pick another look
+  than the one the slide has, "no stripes" = plain, "with borders / grid" = grid), "fonts" (heading, body; a common font name), "footer"
   (show: false removes the whole footer line; source_line: false removes only the sources text; page_number: false/true; text: an own footer text).
   Leave "slide_ids" empty to apply it as the scope says (selected slide / its section / whole deck), or name slides if the reviewer names them.
 - "rerun": the content itself is to be researched or recalculated again (a fact is wrong, a figure must be recalculated, more research on a topic is needed).
   "section_key": which section; "rerun_from": "collection" (new sources needed), "analysis" (facts or figures change), "slides" (only the slide wording).
   Only for requests that need new facts; wording, charts and tables of what is already there are "edit_slides".
+- The look of a table (style, stripes, borders, header colour) is "set_style" with "table", NOT "edit_slides" and never "not possible".
 
 RULES
 - Do the whole instruction: split a compound request into several ops. Use as few ops as possible.
@@ -145,7 +150,7 @@ RULES
         font = next((f for f in FONT_WORDS if f.lower() in low), None)
         if font and re.search(r"font|schrift", low):
             style.fonts = {"heading": font, "body": font}
-        if style.colors or style.fonts or style.footer:
+        if style.colors or style.fonts or style.footer or style.table:
             ops.append(PlanOp(op="set_style", style=style))
         if not ops and inp.scope == "section" and inp.selected_section_key in {k for k, _ in inp.sections}:
             # without a language model the pipeline's own rules write the section's slides again (what the earlier Ask AI did)
@@ -184,7 +189,7 @@ RULES
                     ops.append(PlanOp(op="move_slide", slide_id=op.slide_id, to_index=max(1, min(int(op.to_index), len(inp.slides)))))
             elif op.op == "set_style":
                 st = op.style
-                if st and (st.colors or st.fonts or st.footer):
+                if st and (st.colors or st.fonts or st.footer or st.table):
                     ops.append(PlanOp(op="set_style", slide_ids=[i for i in ids if i in allowed], style=st))
             elif op.op == "rerun":
                 sk = op.section_key if op.section_key in keys else (by_id[inp.selected_slide_id].section_key if inp.selected_slide_id in by_id else inp.selected_section_key)

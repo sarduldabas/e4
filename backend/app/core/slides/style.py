@@ -12,7 +12,8 @@ import re
 HEX = re.compile(r"^#?([0-9A-Fa-f]{6})$")
 COLOR_KEYS = ("title", "primary", "accent", "text", "muted")  # title = slide headlines; primary = the main brand colour (titles by default, key figures, table headers, title slide)
 FONTS = ("Arial", "Calibri", "Cambria", "Candara", "Century Gothic", "Garamond", "Georgia", "Helvetica", "Segoe UI", "Tahoma", "Times New Roman", "Trebuchet MS", "Verdana")
-SLIDE_KEYS = ("title_color", "hide_footer", "hide_page_number")
+SLIDE_KEYS = ("title_color", "primary_color", "table", "hide_footer", "hide_page_number")
+TABLE_LOOKS = ("striped", "plain", "grid", "minimal")  # striped: filled header, every second row tinted · plain: filled header, thin lines · grid: all borders · minimal: no fill, coloured header text with a line below
 
 # Colour words (German and English) -> a hex that reads well on white and next to the other colours of a VW-style deck.
 NAMED = {
@@ -47,6 +48,18 @@ def _flag(v) -> bool | None:
     return v if isinstance(v, bool) else None
 
 
+def clean_table(raw) -> dict:
+    """How tables look: {"look": one of TABLE_LOOKS, "header_color": colour}. Only valid entries survive."""
+    raw = raw if isinstance(raw, dict) else {}
+    out: dict = {}
+    look = str(raw.get("look") or "").strip().lower()
+    if look in TABLE_LOOKS:
+        out["look"] = look
+    if (c := color_of(raw.get("header_color"))):
+        out["header_color"] = c
+    return out
+
+
 def clean_style(raw) -> dict:
     """A deck style: {"colors": {...}, "fonts": {...}, "footer": {"show", "source_line", "page_number", "text"}}. Only valid entries survive."""
     raw = raw if isinstance(raw, dict) else {}
@@ -57,6 +70,8 @@ def clean_style(raw) -> dict:
     fonts = {k: f for k in ("heading", "body") if (f := font_of((raw.get("fonts") or {}).get(k)))}
     if fonts:
         out["fonts"] = fonts
+    if (table := clean_table(raw.get("table"))):
+        out["table"] = table
     ft = raw.get("footer") if isinstance(raw.get("footer"), dict) else {}
     footer = {k: v for k in ("show", "source_line", "page_number") if (v := _flag(ft.get(k))) is not None}
     if isinstance(ft.get("text"), str):
@@ -82,6 +97,10 @@ def clean_slide_style(raw) -> dict:
     out: dict = {}
     if (c := color_of(raw.get("title_color"))):
         out["title_color"] = c
+    if (c := color_of(raw.get("primary_color"))):
+        out["primary_color"] = c  # the main colour of this slide: its table header and key figures (the headline has its own, title_color)
+    if (table := clean_table(raw.get("table"))):
+        out["table"] = table
     for k in ("hide_footer", "hide_page_number"):
         if raw.get(k) is True:
             out[k] = True
@@ -101,6 +120,7 @@ def apply_style(theme: dict, style: dict | None) -> dict:
         th["palette"][0] = st["colors"]["primary"]
     if "accent" in st.get("colors", {}) and len(th["palette"]) > 1:
         th["palette"][1] = st["colors"]["accent"]
+    th["table"] = st.get("table", {})
     th["fonts"].update(st.get("fonts", {}))
     th["fonts_set"] = sorted(st.get("fonts", {}))  # which fonts the author chose (they win over the template's)
     th["colors_set"] = sorted(st.get("colors", {}))
@@ -121,3 +141,4 @@ def footer_parts(theme: dict, spec: dict) -> tuple[bool, str, bool]:
         return False, "", False
     left = f["text"] or (spec.get("source_line", "") if f["source_line"] else "")
     return True, left, bool(f["page_number"]) and not st.get("hide_page_number")
+

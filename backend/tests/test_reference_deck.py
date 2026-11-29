@@ -276,3 +276,23 @@ def test_a_long_deck_keeps_every_slide_part_unique_and_the_closing_slide_last():
         assert [k for k, v in names.items() if v > 1] == [], n
         prs = Presentation(io.BytesIO(out))
         assert len(prs.slides) == n + 2 and "Dank" in prs.slides[len(prs.slides) - 1].shapes.title.text_frame.text, n
+
+
+def test_table_looks_in_the_file():
+    """Each table look is drawn as asked: header fill, tinted rows only when striped, borders on all sides for a grid, a coloured header text for minimal; a slide's main colour recolours its header."""
+    def table_of(style):
+        spec = normalise({"layout": "table-text", "title": "Kriterien", "blocks": [{"slot": "table", "type": "table", "header": ["Kriterium", "Wert"], "rows": [["A", "1"], ["B", "2"], ["C", "3"]]}]}, "de")[0]
+        if style:
+            spec["style"] = style
+        prs = Presentation(io.BytesIO(build_pptx([normalise({"kind": "title", "title": "T"}, "de")[0], spec], lang="de")))
+        return next(sh.table for sh in prs.slides[1].shapes if sh.has_table)
+    striped = table_of(None)
+    assert str(striped.cell(2, 0).fill.fore_color.rgb) != str(striped.cell(1, 0).fill.fore_color.rgb)  # every second row tinted
+    plain = table_of({"table": {"look": "plain"}})
+    assert str(plain.cell(2, 0).fill.fore_color.rgb) == str(plain.cell(1, 0).fill.fore_color.rgb)
+    grid = table_of({"table": {"look": "grid"}})
+    assert grid.cell(1, 0)._tc.xml.count("<a:ln") == 4
+    minimal = table_of({"table": {"look": "minimal", "header_color": "#C81478"}})
+    assert str(minimal.cell(0, 0).fill.fore_color.rgb) == "FFFFFF" and "C81478" in minimal.cell(0, 0)._tc.xml
+    green = table_of({"primary_color": "#1E8E5A"})
+    assert str(green.cell(0, 0).fill.fore_color.rgb) == "1E8E5A"
