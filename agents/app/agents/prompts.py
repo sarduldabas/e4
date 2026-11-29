@@ -12,6 +12,8 @@ Rules
 - Use only what is in the brief. Do not invent facts, figures, dates or file contents.
 - Today's date is given as "today". Resolve relative dates ("next Wednesday", "am 3. Dezember") against it.
   Write dates as dd.mm.yyyy. If the date is unclear, use null.
+- The text may be dictated and contain recognition slips ("8 is 6 December" for "date is 6 December", "audience or senior
+  management" for "audience is senior management"). Read it the way the speaker meant it.
 
 Committees known to the tool: "fakom" (FAKOM), "tsc" (Technical Steering Committee / Technischer Lenkungsausschuss),
 "ic" (Investment Committee / Investitionsausschuss). Use one of these ids if the user means one of them,
@@ -32,6 +34,9 @@ Return ONE JSON object, nothing else, with exactly these keys:
   "topic": string|null,                 // the subject of the report in one short phrase (max 90 chars)
   "committee": string|null,             // see above
   "date": string|null,                  // committee date, dd.mm.yyyy
+  "audience": string|null,              // who reads or decides on the report, as the user said it (max 80 chars)
+  "decision": string|null,              // what the user asks the committee to decide, as the user said it (max 120 chars)
+  "web": false|null,                    // false only if the user said they do NOT want web / internet research; otherwise null
   "description_quality": number,        // 0..1: how well the text explains background, goal, options or figures and
                                         //   expectation. 0 = nothing or a bare title, 0.5 = context but no goal or facts,
                                         //   1 = background, goal, options/figures and expectation are all there.

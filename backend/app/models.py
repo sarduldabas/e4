@@ -50,6 +50,7 @@ class Report(Base):
     lang: Mapped[str] = mapped_column(String(2), default="de")
     topic: Mapped[str] = mapped_column(String(300), default="")
     description: Mapped[str] = mapped_column(Text, default="")
+    audience: Mapped[str | None] = mapped_column(String(300), nullable=True)  # who reads or decides on the report (the brief)
     decision_requested: Mapped[str | None] = mapped_column(Text, nullable=True)
     people: Mapped[list] = mapped_column(JSON, default=list)
     links: Mapped[list] = mapped_column(JSON, default=list)  # public web links named in the brief

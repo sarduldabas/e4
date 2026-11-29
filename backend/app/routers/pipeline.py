@@ -17,6 +17,8 @@ class CaseIn(BaseModel):
     topic: str | None = None
     description: str | None = None
     decision_requested: str | None = None
+    audience: str | None = Field(default=None, max_length=300)
+    date: str | None = Field(default=None, pattern=r"^(\d{4}-\d{2}-\d{2})?$")  # the meeting date, ISO
     lang: str | None = Field(default=None, pattern="^(de|en)$")
     links: list[str] | None = None
     use_web: bool | None = None

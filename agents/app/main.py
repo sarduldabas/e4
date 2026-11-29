@@ -109,6 +109,8 @@ def create_app(settings: Settings | None = None, llm: LlmClient | None = None) -
 
     @app.post("/v1/brief/assess", response_model=BriefAssessment)
     def assess_brief(req: BriefAssessRequest) -> BriefAssessment:
+        if req.fast:  # the quick reading by rules only, no model call; the page asks again for the full answer
+            return getattr(brief_agent, "rules", brief_agent).assess(req)
         return brief_agent.assess(req)
 
     return app

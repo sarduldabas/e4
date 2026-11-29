@@ -257,3 +257,22 @@ def test_the_preview_gets_the_cover_the_bands_and_the_title_style_of_the_templat
     assert box["y"] < 300, "the text follows a short table instead of sitting at the bottom"
     assert tv.title_px(["Kurz"]) >= tv.title_px(["Ein sehr langer Titel " * 6])
     assert view.of(b"not a deck") is None
+
+
+def test_a_long_deck_keeps_every_slide_part_unique_and_the_closing_slide_last():
+    """More slides than the template has used to give two slide parts one name (a file PowerPoint offers to repair) and lost the closing slide."""
+    import collections
+    import zipfile
+
+    import tempfile
+
+    from make_samples import write_all
+
+    tpl = write_all(Path(tempfile.mkdtemp()))["template.pptx"].read_bytes()  # a template with a closing slide ("Vielen Dank")
+    for n in (3, 6, 7, 14, 30):
+        specs = [_specs()[0]] + [normalise({"layout": "bullets", "title": f"Folie {i}", "blocks": [{"slot": "bullets", "type": "bullets", "items": [{"text": "Punkt", "claim_ids": []}]}]}, "de")[0] for i in range(n)]
+        out = build_pptx(specs, template=tpl, lang="de")
+        names = collections.Counter(zipfile.ZipFile(io.BytesIO(out)).namelist())
+        assert [k for k, v in names.items() if v > 1] == [], n
+        prs = Presentation(io.BytesIO(out))
+        assert len(prs.slides) == n + 2 and "Dank" in prs.slides[len(prs.slides) - 1].shapes.title.text_frame.text, n

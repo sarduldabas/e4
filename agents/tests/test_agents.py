@@ -805,3 +805,54 @@ def test_claude_call_uses_the_messages_api_with_json_instruction_images_and_usag
     assert client.last_usage == {"prompt_tokens": 11, "completion_tokens": 7}
     assert client.model_for("standard", web=True) == "gpt-6-luna" and client.model_for("standard") == "claude-sonnet-5-5"
     assert client.model_for("small") == "gpt-6-luna"
+
+
+# ---------------------------------------------------------------------------------- the brief: fields read from what the author said
+def test_brief_reads_topic_audience_date_and_no_web_from_a_dictated_sentence():
+    from datetime import date
+
+    from app.agents.brief_agent import BriefAgent
+    from app.schemas import BriefAssessRequest
+
+    text = "this is just for testing keep it minimal no website the topic is test xyz 8 is 6 December the audience or senior management"
+    u = BriefAgent(today=date(2026, 11, 29)).assess(BriefAssessRequest(lang="en", text=text)).understood
+    assert (u.topic, u.audience, u.date, u.web) == ("Test xyz", "Senior management", "06.12.2026", False)
+
+
+def test_brief_reads_labelled_fields_in_german_and_english_and_what_the_author_typed_wins():
+    from datetime import date
+
+    from app.agents.brief_agent import BriefAgent
+    from app.schemas import BriefAssessRequest, BriefOverrides
+
+    ag = BriefAgent(today=date(2026, 11, 29))
+    u = ag.assess(BriefAssessRequest(lang="de", text="Das Thema ist Ladeinfrastruktur 2027, Zielgruppe: Vorstand, die Entscheidung ist Freigabe von Option B. Sitzung am 3. Dezember")).understood
+    assert (u.topic, u.audience, u.decision, u.date) == ("Ladeinfrastruktur 2027", "Vorstand", "Freigabe von Option B", "03.12.2026")
+    u = ag.assess(BriefAssessRequest(lang="en", text="We need approval for the 4M budget. Presenting to senior management next week.")).understood
+    assert (u.audience, u.decision) == ("Senior management", "Approval for the 4M budget")
+    u = ag.assess(BriefAssessRequest(lang="en", text="The topic is X. The audience is the board.", overrides=BriefOverrides(audience="CFO", decision="Go"))).understood
+    assert (u.audience, u.decision) == ("CFO", "Go")
+
+
+def test_brief_fast_answer_uses_rules_only_and_the_model_fills_in_what_rules_missed(client_factory=None):
+    from datetime import date
+
+    from app.agents.brief_llm import LlmBriefAgent
+    from app.schemas import BriefAssessRequest
+
+    class Llm:
+        model = "fake"
+        calls = 0
+        last_usage = {}
+
+        def complete_json(self, system, user, **kw):
+            Llm.calls += 1
+            return {"topic": "Ladeinfrastruktur", "audience": "Aufsichtsrat", "decision": "Budget freigeben", "web": False, "description_quality": 0.6}
+
+    llm = Llm()
+    ag = LlmBriefAgent(llm, today=date(2026, 11, 29))
+    req = BriefAssessRequest(lang="de", text="Wir müssen dem Gremium das Thema Ladeinfrastruktur erklären, ohne Internet.")
+    quick = ag.rules.assess(req)  # what the fast path returns: no model call
+    assert Llm.calls == 0 and quick.understood.web is False
+    full = ag.assess(req)
+    assert Llm.calls == 1 and (full.understood.audience, full.understood.decision) == ("Aufsichtsrat", "Budget freigeben")

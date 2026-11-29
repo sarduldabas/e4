@@ -84,6 +84,13 @@ def set_state(s: Session, r: Report, new: str, **why) -> None:
         log_event(s, r.id, "state", **{"from": old, "to": new, **why})
 
 
+def brief_text(r) -> str:
+    """The author's description plus the audience they named: what every agent is given as "the brief"."""
+    aud = (getattr(r, "audience", None) or "").strip()
+    text = r.description or ""
+    return f"{text}\n\nZielgruppe / audience: {aud}".strip() if aud else text
+
+
 def require_state(r: Report, *allowed: str) -> None:
     if r.state not in allowed:
         raise StateError(f"this step is not possible in state {r.state} (allowed: {', '.join(allowed)})")

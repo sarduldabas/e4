@@ -60,7 +60,7 @@ class Orchestrator:
                 "approved_claims": s.query(Claim).filter_by(report_id=rid, version_no=ver, status="approved").count(),
                 "slides": s.query(Slide).filter_by(report_id=rid, version_no=ver).count(),
             }
-            return {"id": r.id, "title": r.title, "topic": r.topic, "description": r.description, "decision_requested": r.decision_requested, "lang": r.lang, "links": r.links or [],
+            return {"id": r.id, "title": r.title, "topic": r.topic, "description": r.description, "audience": r.audience or "", "decision_requested": r.decision_requested, "lang": r.lang, "links": r.links or [],
                     "use_web": r.use_web is not False, "web_enabled": self.ctx.settings.allow_web, "committee": r.committee, "date": r.date, "version": r.version, "version_no": ver, "state": r.state, "stage": r.stage, "counts": counts,
                     "open_blockers": len(blockers), "deck": {"version": deck.version_no, "slides": deck.slide_count, "changes": deck.changes} if deck else None,
                     "job": self._job_view(s, job) if job else None}
@@ -120,7 +120,7 @@ class Orchestrator:
             r = get_report(s, rid)
             if r.state not in ("SETUP", "OUTLINE_REVIEW"):
                 raise StateError("the brief can only be changed before the research starts")
-            for k in ("topic", "description", "decision_requested", "lang", "title"):
+            for k in ("topic", "description", "decision_requested", "lang", "title", "audience"):
                 if data.get(k) is not None:
                     setattr(r, k, data[k])
             if data.get("links") is not None:
@@ -132,6 +132,9 @@ class Orchestrator:
                 c = s.get(Committee, data["committee_id"])
                 if c:
                     r.committee_id, r.committee, r.date = c.id, c.name, c.date
+            import re as _re
+            if data.get("date") is not None and (_re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(data["date"]))):
+                r.date = data["date"]  # the meeting date the author named wins over the committee's own
             log_event(s, rid, "brief_saved")
         return self.case(rid)
 

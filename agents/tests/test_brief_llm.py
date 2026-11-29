@@ -96,7 +96,7 @@ def test_user_typed_values_win_over_model():
 
 def test_bad_date_and_garbage_fields_are_dropped():
     a = agent(FakeLlm({**GOOD, "date": "31.02.2026", "hints": [], "summary": "  ", "description_quality": 7})).assess(req())
-    assert a.understood.date is None
+    assert a.understood.date != "31.02.2026"  # the impossible date is dropped; the date the rules read from the text stays
     assert a.strength.hints  # rules hints take over
     assert a.strength.summary and not a.strength.summary.isspace()
     b = {x.key: x.points for x in a.strength.breakdown}

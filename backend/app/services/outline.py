@@ -7,7 +7,7 @@ import unicodedata
 
 from ..core.ingest import read_structure
 from ..models import Evidence, FileRow, InterviewTurn, OutlineSection, Source
-from .ctx import Context, StateError, get_report, log_event, outline, require_state, set_state
+from .ctx import brief_text, Context, StateError, get_report, log_event, outline, require_state, set_state
 
 
 def slugify(text: str) -> str:
@@ -77,7 +77,7 @@ def propose_outline(ctx: Context, rid: str, instructions: str | None = None) -> 
         author_order = bool((r.outline_info or {}).get("order_by_author"))
         current = _current(s.query(OutlineSection).filter_by(report_id=rid).order_by(OutlineSection.position).all())
         sources = [f.name for f in s.query(FileRow).filter_by(report_id=rid, role="source").limit(30).all()]
-        payload = {"lang": r.lang, "topic": r.topic or r.title, "description": r.description, "committee": r.committee or None, "decision_requested": r.decision_requested or "",
+        payload = {"lang": r.lang, "topic": r.topic or r.title, "description": brief_text(r), "committee": r.committee or None, "decision_requested": r.decision_requested or "",
                    "current_outline": current, "instructions": notes_text, "materials": sources}
     refs = references_of(ctx, rid)
     payload["references"] = refs
@@ -235,7 +235,7 @@ def interview_turn(ctx: Context, rid: str, text: str = "", done: bool = False) -
         turns = s.query(InterviewTurn).filter_by(report_id=rid).order_by(InterviewTurn.created_at, InterviewTurn.id).all()
         known = [{"label": e.kind, "statement": e.statement, "section_key": e.section_key}
                  for e in s.query(Evidence).filter(Evidence.report_id == rid, Evidence.origin != "user", Evidence.status == "active").limit(60).all()]
-        payload = {"lang": r.lang, "topic": r.topic or r.title, "description": r.description,
+        payload = {"lang": r.lang, "topic": r.topic or r.title, "description": brief_text(r),
                    "sections": [{"key": o.key, "title": o.title, "required_inputs": o.required_inputs} for o in secs],
                    "turns": [{"role": t.role, "text": t.text} for t in turns], "user_text": text.strip(), "known_evidence": known,
                    "questions_asked": sum(1 for t in turns if t.role == "agent"), "user_done": done}

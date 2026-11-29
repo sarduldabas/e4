@@ -23,6 +23,7 @@ class BriefOverrides(BaseModel):
     committee: str | None = None
     date: str | None = None  # dd.mm.yyyy
     audience: str | None = None
+    decision: str | None = None
     template: str | None = None
 
 
@@ -35,12 +36,16 @@ class BriefAssessRequest(BaseModel):
     links: list[str] = Field(default_factory=list)
     connectors: dict[str, bool] = Field(default_factory=dict)
     answers: dict[str, str | None] = Field(default_factory=dict)  # question id -> option id
+    fast: bool = False  # only the quick rule-based reading, no model call: the page asks for it while the author types, and for the full answer a moment later
 
 
 class Understood(BaseModel):
     topic: str | None = None
     committee: str | None = None
-    date: str | None = None
+    date: str | None = None  # dd.mm.yyyy
+    audience: str | None = None  # who reads or decides on the report
+    decision: str | None = None  # what the author asks the committee to decide, in their words
+    web: bool | None = None  # False when the author said no web research is wanted; None = not said
 
 
 class BreakdownItem(BaseModel):

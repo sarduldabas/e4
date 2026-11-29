@@ -9,13 +9,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
 from ..core.connectors import CATALOG, KINDS, urls_in
 from ..core.ingest.model import Image
 from ..models import Evidence, FileRow, Source
-from .ctx import Context, get_report, log_event, outline, set_state
+from .ctx import brief_text, Context, get_report, log_event, outline, set_state
 from . import assets as assets_svc
 from . import frame as frame_svc
 from .ingest import read_document
@@ -84,6 +85,7 @@ class _Round:
         self.origin_of: dict[str, str] = {}
         self.cap_of: dict[str, float] = {}
         self.parsed: list[str] = []
+        self._brief_ids: list[str] = []  # the author's description, read as a document and waiting for extraction
         self.extracted: set[str] = set()
         self.skipped_total = 0
         self.known_refs: set[str] = set()
@@ -149,6 +151,29 @@ class _Round:
                     s.add(Source(report_id=self.rid, kind=prod or "web", title=url[:120], ref=url, status="candidate"))
                     self.known_refs.add(url)
 
+    def add_brief(self, text: str, decision: str, lang: str) -> None:
+        """What the author wrote or said is material too: it becomes a document of its own ("Ihre Beschreibung"), read like any other, and what it states
+        counts as the author's own statement (origin "user"). A description that only talks about the report itself yields nothing, which is fine."""
+        body = (text or "").strip()
+        if decision.strip():
+            body += ("\n\n" if body else "") + (("Gewünschte Entscheidung: " if lang == "de" else "Decision requested: ") + decision.strip())
+        ref = "brief:description"
+        if len(body) < 40 or ref in self.known_refs:
+            return
+        title = "Ihre Beschreibung" if lang == "de" else "Your description"
+        with self.ctx.db.session() as s:
+            src = Source(report_id=self.rid, kind="brief", title=title, ref=ref, status="selected", relevance=1.0, reason="vom Nutzer angegeben" if lang == "de" else "provided by the user")
+            s.add(src)
+            s.flush()
+            sid = src.id
+        paras = [p.strip() for p in re.split(r"\n\s*\n", body) if p.strip()]
+        self.store_doc(sid, {"title": title, "kind": "brief", "chunks": [{"locator": title, "text": p[:3000]} for p in paras][:12]},
+                       {"status": "ok", "chars": len(body), "chunks": len(paras), "warnings": [], "origin": "brief"})
+        self.known_refs.add(ref)
+        self.parsed.append(sid)
+        self.origin_of[sid], self.cap_of[sid] = "user", 1.0
+        self._brief_ids.append(sid)
+
     # ------------------------------------------------------------------ screen, read, extract
     def process(self) -> int:
         """Everything that is a candidate or selected but not yet read: screen it, read it completely, extract evidence. Returns the evidence added."""
@@ -207,7 +232,8 @@ class _Round:
                     log_event(s, rid, "source_failed", source=src.title, error=str(e)[:200])
             self.prog.sub("sources", n, len(todo))
         self.parsed += new_ids
-        return self.extract(new_ids)
+        pending, self._brief_ids = self._brief_ids, []
+        return self.extract(pending + new_ids)
 
     def extract(self, ids: list[str]) -> int:
         ctx, rid = self.ctx, self.rid
@@ -366,7 +392,7 @@ def run_collect(ctx: Context, rid: str, prog: Progress, only: list[str] | None =
         links += [u for u in urls_in(r.description, r.topic, r.decision_requested) if u not in links]  # links pasted into the description count too
         web_ok = r.use_web is not False  # web research is on unless the author switched it off
         lang = r.lang
-        info = {"description": r.description or "", "decision": r.decision_requested or "",
+        info = {"description": brief_text(r), "decision": r.decision_requested or "",
                 "statements": [e.statement for e in s.query(Evidence).filter_by(report_id=rid, origin="user").limit(30).all()]}
         uploads = s.query(FileRow).filter(FileRow.report_id == rid, FileRow.role.in_(["source", "prior_report"])).all()
         known = {x.ref for x in s.query(Source).filter_by(report_id=rid).all()}
@@ -386,6 +412,7 @@ def run_collect(ctx: Context, rid: str, prog: Progress, only: list[str] | None =
     # 1. the author's own material first
     prog.update("reading", 0, 8, ("Eigenes Material lesen", "Reading your own material"))
     rnd.add_own(uploads, links)
+    rnd.add_brief(info["description"], info["decision"], lang)
     own = rnd.process()
 
     # 2. plan for this topic, with the own material known (and the brief sharpened by what it covers)

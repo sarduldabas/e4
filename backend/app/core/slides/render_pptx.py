@@ -670,6 +670,9 @@ class Deck:
             ids = self.prs.slides._sldIdLst
             ids.remove(self.closing_el)
             ids.append(self.closing_el)
+        # every slide part gets its own name, in the order of the deck: the kept cover and closing slide still carry the names they had in the template,
+        # and a new slide numbered by the count of slides could take the name of the closing slide (two parts of one name = a file PowerPoint repairs)
+        self.prs.part.rename_slide_parts([x.rId for x in self.prs.slides._sldIdLst])
         out = io.BytesIO()
         self.prs.save(out)
         return out.getvalue()

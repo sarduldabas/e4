@@ -10,7 +10,7 @@ from . import assets as assets_svc
 from ..models import Asset, Claim, Deck, Flag, SectionDraft, Slide, Source
 from . import frame as frame_svc
 from .outline import section_instructions
-from .ctx import Context, claim_payload, current_claims, draft_of, get_report, log_event, outline, set_state
+from .ctx import brief_text, Context, claim_payload, current_claims, draft_of, get_report, log_event, outline, set_state
 from .jobs import Progress
 from .numbers import allowed_numbers, section_numbers
 from .slides import Ledger, build_deck_file, finish, legacy, put
@@ -77,7 +77,7 @@ def run_generate(ctx: Context, rid: str, prog: Progress, only: list[str] | None 
         srcs = {x.id: x.title for x in s.query(Source).filter_by(report_id=rid).all()}
         picked = {o.key: assets_svc.slide_assets(s, rid, o.key) for o in all_secs}
         ref_charts = assets_svc.reference_charts(s, rid, [(o.key, o.title, o.purpose or "", o.basis or "") for o in all_secs])  # what the previous report showed, by section
-        arch_in = {**base, "decision_requested": r.decision_requested or "", "description": r.description or "", "brief": frame_svc.case_brief(brief), "reference": reference_flags(ctx, rid),
+        arch_in = {**base, "decision_requested": r.decision_requested or "", "description": brief_text(r), "brief": frame_svc.case_brief(brief), "reference": reference_flags(ctx, rid),
                    "sections": [{"key": o.key, "title": o.title, "headline": drafts[o.key].headline if drafts[o.key] else "", "claims": [claim_payload(c) for c in approved[o.key]],
                                  "open_points": drafts[o.key].open_points if drafts[o.key] else [], "role": frame_svc.frame_of(brief, o.key).get("role", ""),
                                  "visual": frame_svc.frame_of(brief, o.key).get("visual", ""), "has_images": any(a.kind == "image" for a in picked[o.key]),
@@ -102,12 +102,13 @@ def run_generate(ctx: Context, rid: str, prog: Progress, only: list[str] | None 
                                                                     "source": srcs.get(a.source_id, ""), "origin": a.origin or "", "pinned": a.user_choice == "use"} for a in assets]},
                                      "instruction": " ".join(x for x in ((instructions or {}).get(o.key), standing.get(o.key)) if x) or None,
                                      "previous_slides": prev if (instructions or {}).get(o.key) else []}})
+        gaps = [(o.key, o.title, (o.purpose or "").strip()) for o in secs if not approved[o.key] and o.key not in have]  # no supported finding and no slide yet: the draft shows the gap instead of leaving it out
         keep_summary = {x.section_key: x for x in s.query(Slide).filter_by(report_id=rid, version_no=ver).all() if x.section_key in ("_summary", "_decision") and x.user_edited}
         all_claims = [c for o in all_secs for c in approved[o.key]]
         all_allowed = allowed_numbers(all_claims, led.ev, led.calcs)
     steps = len(work) + 3
     prog.update("storyline", 0, steps, ("Storyline planen", "Planning the storyline"))
-    story = ctx.runner.run("storyline-architect", arch_in, report_id=rid)
+    story = ctx.runner.run("storyline-architect", arch_in, report_id=rid) if work else {}  # nothing to tell a story about without findings
     per = story.get("slides_per_section", {})
     plans = {p["key"]: p for p in story.get("section_plans", [])}
     order = [w["key"] for w in work]
@@ -134,6 +135,11 @@ def run_generate(ctx: Context, rid: str, prog: Progress, only: list[str] | None 
         for key, specs in pool.map(run_one, work):
             results[key] = specs
 
+    for g_key, g_title, g_purpose in gaps:
+        note = _t(lang, "Noch keine belegten Aussagen. Material oder einen Link ergänzen und diesen Abschnitt neu recherchieren.", "No supported findings yet. Add material or a link and research this section again.")
+        # a callout, not bullets: every bullet of the draft cites a finding, and this slide has none. The section's purpose stays visible as its title line.
+        results[g_key] = [{"layout": "text-callout", "kind": "content", "title": g_title, "blocks": [{"slot": "callout", "type": "callout", "title": _t(lang, "Noch offen", "Still open"),
+                                                                                               "text": (g_purpose + " — " if g_purpose else "") + note}]}]
     with ctx.db.session() as s:
         led = Ledger(s, rid, ver)
         for key, specs in results.items():
@@ -214,7 +220,5 @@ def auto_approve(ctx: Context, rid: str, only: list[str] | None = None) -> int:
                 c.status = "approved"
             n += 1
         total = s.query(Claim).filter_by(report_id=rid, version_no=r.version_no, status="approved").count()
-        if not total:
-            raise ValueError("no finding could be verified against the sources, so there is nothing to build slides from; add material or a link and run the research again")
-        log_event(s, rid, "claims_taken_in", claims=n, sections=only or "all")
+        log_event(s, rid, "claims_taken_in", claims=n, sections=only or "all", total=total)  # none at all is possible: the draft then shows what is missing
         return n

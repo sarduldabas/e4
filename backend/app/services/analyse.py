@@ -8,7 +8,7 @@ from ..core.calc import CalcError, evaluate
 from ..models import Calculation, Claim, Evidence, Flag, SectionDraft
 from . import assets as assets_svc, depth, frame as frame_svc
 from .outline import section_instructions
-from .ctx import (Context, calc_payload, claim_payload, current_claims, draft_of, evidence_refs, get_report, log_event, outline, set_state)
+from .ctx import (brief_text, Context, calc_payload, claim_payload, current_claims, draft_of, evidence_refs, get_report, log_event, outline, set_state)
 from .jobs import Progress
 from .retrieval import Index, load_passages
 
@@ -22,7 +22,7 @@ def run_analyse(ctx: Context, rid: str, prog: Progress, only: list[str] | None =
         r = get_report(s, rid)
         set_state(s, r, "ANALYSING")
         ver = r.version_no
-        base = {"lang": r.lang, "topic": r.topic or r.title, "committee": r.committee or None, "decision_requested": r.decision_requested or "", "description": r.description or "",
+        base = {"lang": r.lang, "topic": r.topic or r.title, "committee": r.committee or None, "decision_requested": r.decision_requested or "", "description": brief_text(r),
                 "outline": [o.title for o in outline(s, rid)]}
         secs = [{"key": o.key, "title": o.title, "purpose": o.purpose, "required_inputs": o.required_inputs} for o in outline(s, rid) if not only or o.key in only]
         brief = r.analysis_brief  # what the report must prove; each section is written to answer its questions

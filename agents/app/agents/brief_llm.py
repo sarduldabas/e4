@@ -57,6 +57,9 @@ class LlmSignals(BaseModel):
     topic: str | None = None
     committee: str | None = None
     date: str | None = None
+    audience: str | None = None
+    decision: str | None = None
+    web: bool | None = None
     description_quality: float = 0.0
     decision_clear: bool = False
     favourite_clear: bool = False
@@ -152,9 +155,13 @@ class LlmBriefAgent:
     def _merge(self, req: BriefAssessRequest, base: BriefAssessment, sig: LlmSignals) -> BriefAssessment:
         lang = req.lang
         o = req.overrides  # what the user typed always wins
-        topic = o.topic or _clean(sig.topic, 90)
-        committee = o.committee or _committee_name(sig.committee, req.preset_committee)
-        when = o.date or _valid_date(sig.date)
+        u0 = base.understood  # what the rules found: kept wherever the model says nothing
+        topic = o.topic or _clean(sig.topic, 90) or u0.topic
+        committee = o.committee or _committee_name(sig.committee, req.preset_committee) or u0.committee
+        when = o.date or _valid_date(sig.date) or u0.date
+        audience = o.audience or _clean(sig.audience, 120) or u0.audience
+        decision = o.decision or _clean(sig.decision, 200) or u0.decision
+        web = sig.web if sig.web is False else u0.web
 
         ready = [f for f in req.files if f.status == "ready"]
         items = len(ready) + len(req.links)
@@ -193,7 +200,7 @@ class LlmBriefAgent:
             lang=lang,
             strength=Strength(score=score, label_key=label_key, label=LABELS[label_key][lang], summary=summary,
                               hints=hints, missing=missing, breakdown=breakdown),
-            understood=Understood(topic=topic, committee=committee, date=when),
+            understood=Understood(topic=topic, committee=committee, date=when, audience=audience, decision=decision, web=web),
             questions=questions,
             already_clear=already_clear,
             can_start=bool(topic) or len(req.files) > 0,

@@ -355,3 +355,24 @@ def test_bar_and_column_charts_start_at_zero_in_the_file(case):
     prs = Presentation(io.BytesIO(c.get(f"{base}/deck/download").content))
     charts = [sh.chart for s in prs.slides for sh in s.shapes if getattr(sh, "has_chart", False) and sh.has_chart]
     assert any(ch.value_axis.minimum_scale == 0 for ch in charts)
+
+
+def test_a_run_without_any_material_still_ends_in_a_draft_that_shows_the_gaps(make_client):
+    """A brief and no files or links: the description is read as the author's own statement, nothing else is found, and the draft is a title slide plus one
+    slide per section that says what is missing, instead of a failed run."""
+    c = make_client()
+    rid = c.post("/api/v1/reports", json={"title": "Test xyz", "committee_id": "fakom"}).json()["id"]
+    base = f"/api/v1/reports/{rid}"
+    r = c.put(f"{base}/case", json={"topic": "test xyz", "description": "This is only a test, keep it minimal. The audience is senior management.", "audience": "senior management",
+                                    "date": "2026-12-06", "use_web": False, "lang": "en"})
+    assert r.status_code == 200 and r.json()["audience"] == "senior management" and r.json()["date"] == "2026-12-06"
+    assert c.put(f"{base}/case", json={"date": "06.12.2026"}).status_code == 422  # the date is ISO
+    secs = c.post(f"{base}/outline/propose").json()["sections"]
+    job = research(c, base)
+    assert job["status"] == "done", job.get("error")
+    case = c.get(f"{base}/case").json()
+    assert case["state"] == "DECK_REVIEW" and case["counts"]["approved_claims"] == 0
+    slides = c.get(f"{base}/deck").json()["slides"]
+    assert {s["section_key"] for s in slides} >= {o["key"] for o in secs if o["included"]}
+    assert any("No supported findings" in str(s["spec"]) for s in slides)
+    assert any(x["kind"] == "brief" for x in c.get(f"{base}/sources").json())  # the description was read like a document

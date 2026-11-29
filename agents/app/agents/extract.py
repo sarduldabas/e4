@@ -20,7 +20,7 @@ COMMITTEES = {
     "ic": ("Investment Committee", r"investment committee|investitionsausschuss"),
 }
 
-_STOP = r"(?:[.,;]|$)"
+_STOP_SIMPLE = r"(?:[.,;]|$)"
 
 
 def _next_date(day: int, month: int, today: date) -> str | None:
@@ -51,9 +51,68 @@ def parse_date(text: str, today: date) -> str | None:
     return None
 
 
+# ---- named fields: "the topic is ...", "audience: ...", "Zielgruppe ist ..." ---------------------------------------
+_ART = r"(?:the |our |my |this |der |die |das |unser(?:e|em|en)? |mein(?:e|em|en)? )?"
+_LABEL_WORDS = (r"topic|subject|title|audience|target group|decision|date|deadline|committee|meeting|thema|titel|zielgruppe|zielpublikum|entscheidung|datum|termin|gremium|sitzung")
+# where a value ends: sentence end, or the next label ("... the date is ...", "... Zielgruppe: ..."), or speech-recognition slips for "date is" ("8 is", "date" heard as a number)
+_STOP = (r"(?=\s*(?:[.;!?\n]|$)|\s*,?\s*(?:and |und |also |außerdem )?" + _ART + r"(?:" + _LABEL_WORDS + r")(?: requested| needed| gewünscht)?\s*(?:is|are|or|:|=|ist|sind)\b"
+         r"|\s+\d{1,2}\s+is\b|\s*,\s*(?:and |und )?(?:the |die |der )?(?:" + _LABEL_WORDS + r")\b)")
+_IS = r"\s*(?:is|are|:|=|ist|sind|lautet|-)\s+"
+
+
+def _field(text: str, labels: str, *, also: str = "") -> str | None:
+    """The value written after a label ("the topic is X"), up to the next label or the end of the sentence. `also` allows more link words (a dictated "is" can come out as "or")."""
+    link = r"\s*(?:is|are|:|=|ist|sind|lautet|-" + (("|" + also) if also else "") + r")\s+"
+    m = re.search(r"\b" + _ART + r"(?:" + labels + r")(?: requested| needed| required| gewünscht)?" + link + r"(?P<v>[^\n]{2,160}?)" + _STOP, text, re.I)
+    if not m:
+        return None
+    v = re.sub(r"\s+", " ", m["v"]).strip(" \"'“”„:-")
+    return v or None
+
+
+def infer_audience(text: str) -> str | None:
+    v = _field(text, r"audience|target group|zielgruppe|zielpublikum|readers|adressaten", also="or")
+    if v:
+        return _cap(_no_when(v)[:120])
+    m = re.search(r"\b(?:presented? to|presenting to|for (?:the )?(?:senior management|management|board|steering committee|executives?|leadership)|vor dem|vor der|für den vorstand|für die geschäftsführung)\s*(?P<v>[^.,;\n]{0,80})", text, re.I)
+    if m:
+        whole = m[0].strip()
+        whole = re.sub(r"^(?:presented? to|presenting to|for)\s+(?:the\s+)?", "", whole, flags=re.I)
+        whole = _no_when(whole)
+        return _cap(whole[:120]) if whole else None
+    return None
+
+
+def _no_when(v: str) -> str:
+    """"senior management next week" -> "senior management": a time that follows the audience belongs to the date."""
+    return re.sub(r"\s+(?:next|this|last)\s+\w+$|\s+(?:tomorrow|today|morgen|heute)$|\s+(?:nächste|diese)[rn]?\s+\w+$", "", v, flags=re.I).strip()
+
+
+def infer_decision_text(text: str) -> str | None:
+    """What the author asks the committee to decide, in their own words, when they said it ("decision requested: approve option A", "we need approval for the budget")."""
+    v = _field(text, r"decision|entscheidung|beschlussvorschlag|ask|ziel der sitzung")
+    if v:
+        return _cap(v[:200])
+    m = re.search(r"\b(?:we|i) (?:need|request|ask for|seek|want|require)\s+(?:an? )?(?P<what>decision|approval|release|go-ahead|sign-off)(?:\s+(?P<prep>on|for|of|to)\s+(?P<v>[^.;\n]{3,150}?))?" + _STOP, text, re.I) or \
+        re.search(r"\bwir (?:benötigen|brauchen|erbitten)\s+(?:eine |die )?(?P<what>entscheidung|freigabe|genehmigung|zustimmung)(?:\s+(?P<prep>für|zu|über|von)\s+(?P<v>[^.;\n]{3,150}?))?" + _STOP, text, re.I)
+    if m:
+        return _cap(f"{m['what']} {m['prep']} {m['v']}" if m["v"] else m["what"])
+    return None
+
+
+def infer_web(text: str) -> bool | None:
+    """False when the author says no web research is wanted ("no website", "ohne Internet"). Nothing is inferred the other way round: the switch is on by default."""
+    if re.search(r"\b(?:no|without|skip|don'?t use|do not use|kein(?:e|en)?|ohne)\s+(?:the\s+)?(?:web ?sites?|web|internet|online|websuche|web ?search|web ?research|recherche im (?:web|internet))\b", text, re.I):
+        return False
+    return None
+
+
 def infer_topic(text: str) -> str | None:
-    m = re.search(r"\bon (?:our |the |my )?([^.,;]{12,90}?)" + _STOP, text, re.I) or re.search(
-        r"\b(?:zu|zur|zum|über)\s+(?:unserer |unserem |der |dem |die |das )?([^.,;]{12,90}?)(?:\s+(?:vorbereiten|besprechen|präsentieren)|" + _STOP + ")",
+    named = _field(text, r"topic|subject|title|thema|titel")
+    if named:
+        return _cap(named[:90])
+    m = re.search(r"\bon (?:our |the |my )?([^.,;]{12,90}?)" + _STOP_SIMPLE, text, re.I) or re.search(
+        r"\b(?:zu|zur|zum|über)\s+(?:unserer |unserem |der |dem |die |das )?([^.,;]{12,90}?)(?:\s+(?:vorbereiten|besprechen|präsentieren)|" + _STOP_SIMPLE + ")",
         text,
         re.I,
     )

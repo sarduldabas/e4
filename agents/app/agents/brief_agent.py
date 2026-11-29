@@ -56,7 +56,8 @@ class BriefAgent:
         topic = o.topic or extract.infer_topic(text)
         committee = o.committee or extract.detect_committee(text, req.preset_committee)
         when = o.date or extract.parse_date(text, today)
-        understood = Understood(topic=topic, committee=committee, date=when)
+        understood = Understood(topic=topic, committee=committee, date=when, audience=o.audience or extract.infer_audience(text),
+                                decision=o.decision or extract.infer_decision_text(text), web=extract.infer_web(text))
 
         ready_files = [f for f in req.files if f.status == "ready"]
         reading = len(req.files) - len(ready_files)

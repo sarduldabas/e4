@@ -7,7 +7,7 @@ import datetime as dt
 import logging
 
 from ..models import Evidence, FileRow
-from .ctx import Context, get_report, log_event, outline
+from .ctx import brief_text, Context, get_report, log_event, outline
 
 log = logging.getLogger("frame")
 FRAME_KEYS = ("role", "questions", "analyses", "visual", "challenges")
@@ -66,7 +66,7 @@ def build(ctx: Context, rid: str, mode: str, sections: list[dict], *, inventory:
             rows = s.query(Evidence).filter(Evidence.report_id == rid, Evidence.status == "active", Evidence.value.isnot(None)).order_by(Evidence.confidence.desc()).limit(60).all()
             figures = [f"{e.section_key}: {e.entity or ''} {e.period or ''} {e.value:g} {e.unit or ''} – {e.statement[:100]}".strip() for e in rows]
         names = inventory if inventory is not None else [{"name": f.name, "kind": f.kind} for f in s.query(FileRow).filter(FileRow.report_id == rid, FileRow.role.in_(["source", "prior_report"])).all()]
-        payload = {"lang": r.lang, "mode": mode, "topic": r.topic or r.title, "description": r.description or "", "committee": r.committee or None, "decision_requested": r.decision_requested or "",
+        payload = {"lang": r.lang, "mode": mode, "topic": r.topic or r.title, "description": brief_text(r), "committee": r.committee or None, "decision_requested": r.decision_requested or "",
                    "sections": [{k: v for k, v in sec.items() if k in ("key", "title", "purpose", "required_inputs", "questions")} for sec in sections], "section_notes": notes,
                    "user_statements": statements, "inventory": names[:40], "coverage": coverage or [], "figures": figures,
                    **({"previous": {k: v for k, v in prev.items() if k not in ("mode", "stage", "updated")}} if prev and prev.get("sections") else {})}
