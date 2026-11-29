@@ -55,3 +55,50 @@ def test_messages_follow_the_language_of_the_report(case):
     c.put(f"{base}/case", json={"lang": "en"})
     p = research(c, base) and c.get(f"{base}/case").json()["job"]["progress"]
     assert any("Reading" in m or "Planning" in m for m in p["log"]) and not any("Abschnitt" in m for m in p["log"])
+
+
+def test_the_job_splits_calls_and_tokens_per_model_and_per_step(case):
+    c, rid, base = case
+    j = research(c, base)
+    from app.models import Job
+
+    t0 = now()
+    with c.app.state.db.session() as s:
+        job = s.get(Job, j["id"])
+        job.progress = {**(job.progress or {}), "steps": [["reading", (t0 - timedelta(seconds=30)).isoformat()], ["analysing", (t0 - timedelta(seconds=10)).isoformat()]]}
+        job.started_at, job.finished_at = t0 - timedelta(seconds=40), t0 + timedelta(seconds=5)
+        s.query(AgentRun).filter_by(report_id=rid).delete()
+        _run(s, rid, "evidence-extractor", "luna", pt=100, ct=10, at=t0 - timedelta(seconds=20))
+        _run(s, rid, "evidence-extractor", "luna", pt=50, ct=5, at=t0 - timedelta(seconds=15))
+        _run(s, rid, "section-analyst", "sonnet", pt=900, ct=300, at=t0 - timedelta(seconds=5))
+        _run(s, rid, "verifier", None, mode="rules", at=t0 - timedelta(seconds=4))
+    act = c.get(f"{base}/jobs/{j['id']}").json()["activity"]
+    assert act["by_model"]["luna"] == {"calls": 2, "prompt_tokens": 150, "completion_tokens": 15}
+    assert act["by_model"]["sonnet"]["calls"] == 1 and act["by_model"]["rules"]["calls"] == 1
+    assert set(act["by_step"]["reading"]) == {"luna"} and set(act["by_step"]["analysing"]) == {"sonnet", "rules"}
+
+
+def test_the_status_shows_which_deployment_each_tier_uses():
+    from fastapi.testclient import TestClient
+    import httpx
+    from app.config import Settings
+    from app.main import create_app
+
+    routing = {"default": "base", "tiers": {"small": "luna", "standard": "base", "strong": "sonnet", "vision": "base"}, "agents": {"verifier": "big"}}
+
+    def handler(req: httpx.Request):
+        if req.url.path == "/health":
+            return httpx.Response(200, json={"status": "ok", "mode": "llm", "llm": {"configured": True, "deployment": "base", "auth": "key", "routing": routing}})
+        if req.url.path == "/health/models":
+            return httpx.Response(200, json={"ok": False, "routing": routing, "deployments": [{"deployment": "big", "ok": False, "error": "DeploymentNotFound"}]})
+        return httpx.Response(404)
+
+    import tempfile
+    from pathlib import Path
+
+    app = create_app(Settings(data_dir=Path(tempfile.mkdtemp()) / "d"), inline_jobs=True)
+    with TestClient(app) as c:
+        c.app.state.agents._client = httpx.AsyncClient(base_url="http://agents", transport=httpx.MockTransport(handler))
+        assert c.get("/api/v1/system/status").json()["llm"]["routing"]["tiers"]["small"] == "luna"
+        chk = c.get("/api/v1/system/models/check").json()
+        assert chk["ok"] is False and chk["deployments"][0]["error"] == "DeploymentNotFound"

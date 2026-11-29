@@ -33,5 +33,15 @@ async def system_status(request: Request) -> dict:
     info = await request.app.state.agents.info()
     settings = request.app.state.ctx.settings
     llm = (info or {}).get("llm") or {}
-    return {"backend": "ok", "agents": "up" if info else "down", "mode": (info or {}).get("mode"), "llm": {"configured": bool(llm.get("configured")), "deployment": llm.get("deployment"), "auth": llm.get("auth")},
+    return {"backend": "ok", "agents": "up" if info else "down", "mode": (info or {}).get("mode"), "llm": {"configured": bool(llm.get("configured")), "deployment": llm.get("deployment"), "auth": llm.get("auth"), "routing": llm.get("routing")},
             "web_enabled": settings.allow_web}
+
+
+@router.get("/api/v1/system/models/check", summary="Calls every model deployment in use once: which tier and agent goes to which deployment, and whether each one answers")
+async def check_models(request: Request) -> dict:
+    try:
+        return await request.app.state.agents.check_models()
+    except AgentsUnavailable as e:
+        raise HTTPException(503, f"Agents service not reachable: {e}") from e
+    except AgentsError as e:
+        raise HTTPException(502, f"Agents service error ({e.status}): {e.detail[:200]}") from e

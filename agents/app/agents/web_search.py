@@ -1,6 +1,7 @@
 """Agent: web-search. Searches the public web with the Foundry web search tool and returns a briefing per query plus the pages it cites."""
 from __future__ import annotations
 
+import contextvars
 from concurrent.futures import ThreadPoolExecutor
 from typing import Literal
 
@@ -88,7 +89,8 @@ class WebSearch(BaseAgent[WebSearchInput, WebSearchOutput]):
                 return q, None, {}, str(e)
 
         with ThreadPoolExecutor(max_workers=min(4, len(inp.queries))) as pool:
-            done = list(pool.map(one, inp.queries))
+            ctx = contextvars.copy_context()  # the pool's threads must know which agent they work for (its own deployment, if it has one)
+            done = list(pool.map(lambda q: ctx.copy().run(one, q), inp.queries))
         results, failed, errors = [], [], []
         for q, res, u, err in done:
             for k in usage:

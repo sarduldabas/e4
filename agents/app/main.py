@@ -48,7 +48,7 @@ def create_app(settings: Settings | None = None, llm: LlmClient | None = None) -
         return {
             "status": "ok", "service": "agents", "agents_available": [a["id"] for a in agents if a["status"] == "available"],
             "mode": mode, "agent_mode_setting": settings.agent_mode,
-            "llm": {"configured": settings.llm.configured, "deployment": settings.llm.deployment or None,
+            "llm": {"configured": settings.llm.configured, "deployment": settings.llm.deployment or None, "routing": settings.llm.routing(),
                     "auth": "entra" if settings.llm.use_entra_id and not settings.llm.api_key else ("key" if settings.llm.api_key else None)},
         }
 
@@ -63,6 +63,21 @@ def create_app(settings: Settings | None = None, llm: LlmClient | None = None) -
         except LlmError as e:
             return {"ok": False, "deployment": llm.model, "error": str(e)}
         return {**result, "deployment": llm.model}
+
+    @app.get("/health/models")
+    def health_models() -> dict:
+        """Calls every deployment that is in use once (the default, each tier, each agent with its own): a wrong name shows up here, not in the middle of a run."""
+        r = settings.llm.routing()
+        names = {d for d in [r["default"], *r["tiers"].values(), *r["agents"].values()] if d}
+        if llm is None or not names:
+            return {"ok": False, "error": "No model in use (AGENT_MODE=rules, or endpoint, deployment and key are missing in agents/.env).", "routing": r, "deployments": []}
+        out = []
+        for d in sorted(names):
+            try:
+                out.append({"deployment": d, **llm.ping(d)})
+            except (LlmError, AttributeError) as e:
+                out.append({"deployment": d, "ok": False, "error": str(e)[:300]})
+        return {"ok": all(x["ok"] for x in out), "routing": r, "deployments": out}
 
     @app.get("/v1/agents")
     def list_agents() -> list[dict]:

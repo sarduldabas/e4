@@ -4,6 +4,7 @@ Real environment variables win over the file. Secrets (keys) are never logged or
 """
 from __future__ import annotations
 
+import contextvars
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -45,6 +46,10 @@ def _flag(name: str, default: bool = False) -> bool:
     return os.environ.get(name, str(default)).strip().lower() in {"1", "true", "yes", "on"}
 
 
+TIERS = ("small", "standard", "strong", "vision")
+CURRENT_AGENT: contextvars.ContextVar = contextvars.ContextVar("current_agent", default=None)  # the agent whose call is being made (set by the runner)
+
+
 @dataclass(frozen=True)
 class LlmSettings:
     endpoint: str = ""  # https://<resource>.openai.azure.com  (or .services.ai.azure.com / .cognitiveservices.azure.com)
@@ -60,6 +65,7 @@ class LlmSettings:
     entra_scope_explicit: bool = False  # True when AZURE_OPENAI_ENTRA_SCOPE was set by the user
     timeout_seconds: float = 20.0
     tier_deployments: dict = field(default_factory=dict)  # optional: small / standard / strong / vision -> deployment name
+    agent_deployments: dict = field(default_factory=dict)  # optional: agent id -> deployment name (AZURE_OPENAI_DEPLOYMENT_<AGENT_ID>), beats the tier
 
     @property
     def scope(self) -> str:
@@ -68,9 +74,16 @@ class LlmSettings:
             return self.entra_scope
         return "https://ai.azure.com/.default" if "/api/projects/" in self.endpoint.lower() else self.entra_scope
 
-    def deployment_for(self, tier: str | None) -> str:
-        """Deployment for a model tier. Tiers without their own setting use AZURE_OPENAI_DEPLOYMENT."""
-        return (self.tier_deployments.get(tier or "") or self.deployment).strip()
+    def deployment_for(self, tier: str | None, agent: str | None = None) -> str:
+        """The deployment a call goes to: the agent's own setting, else the one of its tier, else AZURE_OPENAI_DEPLOYMENT.
+        The agent is the one the runner is working for (see CURRENT_AGENT) unless given."""
+        agent = agent or CURRENT_AGENT.get()
+        return (self.agent_deployments.get(agent or "") or self.tier_deployments.get(tier or "") or self.deployment).strip()
+
+    def routing(self) -> dict:
+        """What goes where, for the health page: the default, each tier, and the agents that have their own deployment."""
+        return {"default": self.deployment or None, "tiers": {t: self.deployment_for(t, "") or None for t in TIERS},
+                "agents": dict(self.agent_deployments)}
 
     @property
     def configured(self) -> bool:
@@ -99,6 +112,17 @@ def _endpoint_from_env() -> str:
     return ""
 
 
+def _agent_deployments() -> dict:
+    """AZURE_OPENAI_DEPLOYMENT_SECTION_ANALYST=gpt-x  ->  {"section-analyst": "gpt-x"} (any name after the prefix that is not a tier)."""
+    prefix, out = "AZURE_OPENAI_DEPLOYMENT_", {}
+    for k, v in os.environ.items():
+        if k.upper().startswith(prefix) and v.strip():
+            name = k[len(prefix):].lower()
+            if name not in TIERS:
+                out[name.replace("_", "-")] = v.strip().strip('"').strip("'")
+    return out
+
+
 def load_settings() -> Settings:
     load_env_file()
     env = os.environ.get
@@ -121,6 +145,7 @@ def load_settings() -> Settings:
             entra_browser=_flag("AZURE_ENTRA_BROWSER", True),
             tenant_id=_first("AZURE_TENANT_ID", "AZURE_AI_TENANT_ID", "TENANT_ID"),
             timeout_seconds=float(env("LLM_TIMEOUT_SECONDS", "20") or 20),
-            tier_deployments={t: env(f"AZURE_OPENAI_DEPLOYMENT_{t.upper()}", "").strip() for t in ("small", "standard", "strong", "vision")},
+            tier_deployments={t: env(f"AZURE_OPENAI_DEPLOYMENT_{t.upper()}", "").strip() for t in TIERS},
+            agent_deployments=_agent_deployments(),
         ),
     )

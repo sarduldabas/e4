@@ -149,9 +149,20 @@ class AzureOpenAIClient:
             raise LlmError("web search returned no text")
         return {"text": text.strip(), "sources": sources, "queries": queries}
 
-    def ping(self) -> dict:
-        """Tiny call used by GET /health/llm to check the connection and credentials."""
+    def ping(self, deployment: str | None = None) -> dict:
+        """Tiny call used by GET /health/llm to check the connection and credentials. `deployment` tests one named deployment (GET /health/models)."""
         started = time.perf_counter()
+        if deployment:
+            try:
+                with self._lock:
+                    if self._client is None:
+                        self._client = self._build()
+                res = self._client.chat.completions.create(model=deployment, messages=[{"role": "user", "content": 'Reply with the JSON object {"ok": true}.'}],
+                                                           response_format={"type": "json_object"})
+                ok = bool(res.choices and res.choices[0].message.content)
+            except Exception as e:  # noqa: BLE001
+                raise LlmError(_describe(e)) from e
+            return {"ok": ok, "latency_ms": round((time.perf_counter() - started) * 1000)}
         data = self.complete_json("Reply with a JSON object.", 'Return {"ok": true}.')
         return {"ok": bool(data), "latency_ms": round((time.perf_counter() - started) * 1000)}
 

@@ -17,6 +17,7 @@ from typing import Generic, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
+from ..config import CURRENT_AGENT
 from ..llm import LlmClient, LlmError
 
 log = logging.getLogger("agents.run")
@@ -110,6 +111,13 @@ class AgentRunner:
         return self.llm is not None and self.mode != "rules"
 
     def run(self, agent: BaseAgent, inp: BaseModel) -> RunResult:
+        token = CURRENT_AGENT.set(agent.id)  # the model client picks the agent's own deployment, when one is set for it
+        try:
+            return self._run(agent, inp)
+        finally:
+            CURRENT_AGENT.reset(token)
+
+    def _run(self, agent: BaseAgent, inp: BaseModel) -> RunResult:
         started = time.perf_counter()
 
         def done(res: RunResult) -> RunResult:

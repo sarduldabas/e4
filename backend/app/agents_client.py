@@ -46,6 +46,10 @@ class AgentsClient:
         except (AgentsUnavailable, AgentsError):
             return None
 
+    async def check_models(self) -> dict:
+        """Calls every deployment in use once (a few seconds each)."""
+        return await self._request("GET", "/health/models", timeout=120.0)  # type: ignore[return-value]
+
     async def health(self) -> bool:
         try:
             await self._request("GET", "/health")

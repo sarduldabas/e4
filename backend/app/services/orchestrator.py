@@ -50,11 +50,38 @@ class Orchestrator:
                     "prompt_tokens": sum(int((r.usage or {}).get("prompt_tokens", 0) or 0) for r in rows),
                     "completion_tokens": sum(int((r.usage or {}).get("completion_tokens", 0) or 0) for r in rows),
                     "models": sorted({r.model for r in rows if r.model})}
+        activity["by_model"], activity["by_step"] = self._usage_split(j, rows)
         if activity["last_call_at"]:
             activity["last_call_at"] = activity["last_call_at"].isoformat()
         return {"id": j.id, "kind": j.kind, "status": j.status, "progress": j.progress, "error": j.error, "created_at": j.created_at.isoformat(),
                 "started_at": j.started_at.isoformat() if j.started_at else None, "finished_at": j.finished_at.isoformat() if j.finished_at else None,
                 "now": now().isoformat(), "activity": activity}
+
+    @staticmethod
+    def _usage_split(j: Job, rows) -> tuple[dict, dict]:
+        """Which model did how much: per model, and per step of the run (a call belongs to the step that was running when it finished). The page shows it next to the time."""
+        from datetime import datetime
+
+        marks = []
+        for k, at in (j.progress or {}).get("steps") or []:
+            try:
+                marks.append((datetime.fromisoformat(str(at).replace("Z", "")), k))
+            except ValueError:
+                continue
+        by_model: dict = {}
+        by_step: dict = {}
+        for r in rows:
+            u = r.usage or {}
+            pt, ct = int(u.get("prompt_tokens", 0) or 0), int(u.get("completion_tokens", 0) or 0)
+            name = r.model if (r.mode == "llm" and r.model) else None
+            key = next((k for at, k in reversed(marks) if at <= r.created_at), marks[0][1] if marks else "")
+            for bucket, k in ((by_model, name or "rules"), (by_step.setdefault(key, {}), name or "rules")):
+                m = bucket.setdefault(k, {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0})
+                m["calls"] += 1
+                m["prompt_tokens"] += pt
+                m["completion_tokens"] += ct
+        return by_model, by_step
+
 
     def job(self, rid: str, job_id: str) -> dict:
         with self.ctx.db.session() as s:

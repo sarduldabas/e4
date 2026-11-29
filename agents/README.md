@@ -9,7 +9,7 @@ pytest        # after: pip install -r requirements-dev.txt
 ```
 
 ## Endpoints
-- `GET /health`, `GET /health/llm` (calls the model once: checks endpoint, deployment and credentials)
+- `GET /health`, `GET /health/llm` (calls the model once: checks endpoint, deployment and credentials), `GET /health/models` (calls every configured deployment once; `/health` shows which tier and agent uses which)
 - `GET /v1/agents`: the 21 agents and the mode each runs in
 - `POST /v1/agents/{id}/run`: JSON in, JSON out, the same envelope for every pipeline agent: `{agent, version, mode, model, note, usage, duration_ms, output}`
 - `GET /v1/agents/{id}/schema`: input and output JSON Schema of an agent

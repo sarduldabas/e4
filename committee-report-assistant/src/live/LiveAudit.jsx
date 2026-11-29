@@ -19,6 +19,37 @@ const modelName = (m) => m || t('Rules (no model)');
 const csv = (rows) => rows.map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(';')).join('\n');
 const time = (iso) => new Date(iso).toLocaleTimeString(t('Language') === 'Sprache' ? 'de-DE' : 'en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
 
+const TIER_NOTE = { small: 'Screening, brief', standard: 'Evidence, research, feedback', strong: 'Analysis, storyline, slides, checks', vision: 'Reads scans and pictures' };
+
+/** Which deployment each tier and agent goes to (from agents/.env), and a button that calls every one of them once. */
+function Routing() {
+  const [st, setSt] = useState(null);
+  const [chk, setChk] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { api.status().then(setSt).catch(() => setSt(null)); }, []);
+  const r = st?.llm?.routing;
+  if (!r) return null;
+  const test = async () => { setBusy(true); try { setChk(await api.checkModels()); } catch (e) { setChk({ ok: false, error: errText(e), deployments: [] }); } finally { setBusy(false); } };
+  const res = (d) => chk?.deployments?.find((x) => x.deployment === d);
+  const cell = (d) => { const x = res(d); return x ? (x.ok ? <span className="ok">✓ {x.latency_ms} ms</span> : <span className="bad" title={x.error}>✗ {(x.error || '').slice(0, 60)}</span>) : null; };
+  const rows = [['default', null, r.default], ...Object.entries(r.tiers).map(([k, d]) => [k, TIER_NOTE[k], d])];
+  return (
+    <div className="card pad lv-routing">
+      <div className="card-head"><h2>{t('Which model does what')}</h2>
+        <button className="btn sm" disabled={busy} onClick={test}>{busy ? <Spin /> : <Cpu size={14} />} {t('Test the models')}</button></div>
+      <p className="muted small">{t('Set in agents/.env: one deployment for everything, one per tier, or one per agent. The most specific setting wins.')}</p>
+      <table className="lv-table">
+        <thead><tr><th>{t('Tier')}</th><th>{t('Used for')}</th><th>{t('Deployment')}</th><th>{t('Test')}</th></tr></thead>
+        <tbody>
+          {rows.map(([k, note, d]) => <tr key={k}><td><strong>{k === 'default' ? t('Default') : k}</strong></td><td className="muted small">{note ? t(note) : t('Everything without its own setting')}</td><td className="mono">{d || '–'}</td><td>{d ? cell(d) : null}</td></tr>)}
+          {Object.entries(r.agents || {}).map(([a, d]) => <tr key={a}><td><strong>{name(a)}</strong></td><td className="muted small">{t('Own setting for this agent')}</td><td className="mono">{d}</td><td>{cell(d)}</td></tr>)}
+        </tbody>
+      </table>
+      {chk?.error && <p className="lv-err small">{chk.error}</p>}
+    </div>
+  );
+}
+
 function Tile({ icon, label, value, sub }) {
   return <div className="lv-tile">{icon}<b>{value}</b><span>{label}</span>{sub && <small>{sub}</small>}</div>;
 }
@@ -68,6 +99,7 @@ export default function LiveAudit({ rid, c, toast }) {
       {tot.rules > 0 && tot.llm === 0 && <div className="lv-banner warn"><Cpu size={20} /><div><strong>{t('No call used a language model')}</strong><span>{t('All agents ran on their fixed rules. Configure the Foundry deployment in agents/.env to get the real analysis.')}</span></div></div>}
       {tot.fallbacks > 0 && <div className="lv-banner warn"><AlertTriangle size={20} /><div><strong>{t('{n} call(s) fell back to the rules after the model failed', { n: tot.fallbacks })}</strong>
         <span>{t('The answer was still produced, but with the simple fixed rules. Check the reason in the call list.')} <button className="linkbtn" onClick={() => { setOnlyBad(true); setModel(undefined); }}>{t('Show these calls')}</button></span></div></div>}
+      <Routing />
       <div className="card pad">
         <div className="card-head"><h2>{t('By model')}</h2><span className="muted small">{t('Tokens are counted under the deployment that answered. Click a row to filter the calls below.')}</span></div>
         {sum.models.length === 0 ? <p className="muted">{t('No agent has run yet.')}</p> : (

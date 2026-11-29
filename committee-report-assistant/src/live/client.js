@@ -41,6 +41,7 @@ export const api = {
   base: BASE,
   // system
   status: (signal) => get('/api/v1/system/status', { signal }),
+  checkModels: () => get('/api/v1/system/models/check'),
   layouts: () => get('/api/v1/slide-layouts'),
   committees: () => get('/api/v1/committees'),
   // reports

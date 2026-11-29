@@ -714,3 +714,45 @@ def test_a_cover_with_a_picture_and_instruction_texts_is_still_the_cover_not_a_c
     assert is_cover(ref, ref.units[0]) and not is_cover(ref, ref.units[1])
     odd = ref.model_copy(update={"units": [RefUnit(n=1, title="Bericht", layout="Frontpage", images=2, words=8)] + ref.units[1:]})
     assert is_cover(odd, odd.units[0])  # a layout with a company-specific name
+
+
+# ------------------------------------------------------------------------------------------------ model routing: default < tier < agent
+def test_a_call_goes_to_the_deployment_of_its_agent_then_its_tier_then_the_default(monkeypatch):
+    from app.config import CURRENT_AGENT, LlmSettings, _agent_deployments
+
+    monkeypatch.setenv("AZURE_OPENAI_DEPLOYMENT_SECTION_ANALYST", "sonnet-x")
+    monkeypatch.setenv("AZURE_OPENAI_DEPLOYMENT_SMALL", "luna")  # a tier name is never read as an agent
+    s = LlmSettings(deployment="base", tier_deployments={"small": "luna", "strong": "", "vision": "vis"}, agent_deployments=_agent_deployments())
+    assert s.agent_deployments == {"section-analyst": "sonnet-x"}
+    assert s.deployment_for("small") == "luna" and s.deployment_for("strong") == "base" and s.deployment_for("vision") == "vis"
+    token = CURRENT_AGENT.set("section-analyst")
+    try:
+        assert s.deployment_for("strong") == "sonnet-x" and s.deployment_for("small") == "sonnet-x"
+    finally:
+        CURRENT_AGENT.reset(token)
+    assert s.deployment_for("strong") == "base"
+    assert s.routing()["agents"] == {"section-analyst": "sonnet-x"} and s.routing()["tiers"]["small"] == "luna"
+
+
+def test_the_runner_tells_the_client_which_agent_it_works_for():
+    from app.agents.core import AgentRunner
+    from app.agents.registry import build_registry
+    from app.config import CURRENT_AGENT
+
+    seen = []
+
+    class Fake:
+        model = "m"
+        last_usage = {"prompt_tokens": 1, "completion_tokens": 1}
+
+        def complete_json(self, system, user, *, tier=None, images=None):
+            seen.append(CURRENT_AGENT.get())
+            raise RuntimeError("stop here")  # not an LlmError: only the context is of interest
+
+    reg = build_registry() if callable(build_registry) else build_registry
+    agent = reg["source-screener"]
+    try:
+        AgentRunner(Fake(), "llm").run(agent, agent.input_model.model_validate({"lang": "de", "topic": "x", "sources": []}))
+    except Exception:  # noqa: BLE001
+        pass
+    assert seen[:1] == ["source-screener"] and CURRENT_AGENT.get() is None

@@ -1,6 +1,6 @@
 // What the draft is made from: the progress screen while the research runs, and the material behind the slides (sources, pictures and charts, research plan).
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, BarChart3, Check, CircleDashed, Clock, RefreshCw, ExternalLink, FileText, Globe, ImageIcon, Loader2, Search, UserRound, X } from 'lucide-react';
+import { AlertTriangle, BarChart3, Check, CircleDashed, Clock, Cpu, RefreshCw, ExternalLink, FileText, Globe, ImageIcon, Loader2, Search, UserRound, X } from 'lucide-react';
 import { t } from '../i18n.js';
 import { api } from './client.js';
 import { Empty, nf, Spin, useAction } from './kit.jsx';
@@ -18,6 +18,21 @@ const ALIAS = { extracting: 'reading', screening: 'searching', collected: 'asset
 
 const SUB = { sources: '{d} of {n} sources', passages: '{d} of {n} text passages' };
 const keyOf = (k) => ALIAS[k] || k;
+const tok = (n) => (n >= 10000 ? `${Math.round(n / 1000)}k` : n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+/** the models that did the work (one chip each, with the tokens they used); calls on the simple rules are one chip without tokens */
+function Chips({ by, className = '' }) {
+  const rows = Object.entries(by || {}).sort(([a], [b]) => (a === 'rules') - (b === 'rules'));
+  if (!rows.length) return null;
+  return (
+    <span className={`mchips ${className}`}>
+      {rows.map(([m, v]) => (
+        <span key={m} className={`mchip${m === 'rules' ? ' rules' : ''}`} title={t('{n} calls', { n: v.calls })}>
+          <Cpu size={11} />{m === 'rules' ? t('Rules (no model)') : m}{m !== 'rules' && v.prompt_tokens + v.completion_tokens > 0 ? <em>{tok(v.prompt_tokens + v.completion_tokens)} {t('tokens')}</em> : <em>{v.calls}×</em>}
+        </span>
+      ))}
+    </span>
+  );
+}
 
 export function Running({ rid, c, onRetry, busy, onBack, offline }) {
   const j = c.job; const p = j?.progress || {}; const act = j?.activity || {};
@@ -41,6 +56,11 @@ export function Running({ rid, c, onRetry, busy, onBack, offline }) {
   const spent = {}; const marks = p.steps || [];
   marks.forEach(([k, at], i) => { const to = marks[i + 1] ? utc(marks[i + 1][1]) : end; spent[keyOf(k)] = (spent[keyOf(k)] || 0) + Math.max(0, (to - utc(at)) / 1000); });
   const stepTitle = t(STEPS[idx][1]);
+  const modelsOf = {}; // models per listed step (the run's own step names are folded into the list's, like the times)
+  Object.entries(act.by_step || {}).forEach(([k, by]) => Object.entries(by).forEach(([m, v]) => {
+    const row = ((modelsOf[keyOf(k)] ||= {})[m] ||= { calls: 0, prompt_tokens: 0, completion_tokens: 0 });
+    row.calls += v.calls; row.prompt_tokens += v.prompt_tokens; row.completion_tokens += v.completion_tokens;
+  }));
   const left = !failed && !finished && pct >= 12 && elapsed >= 45 ? Math.max(30, Math.round((elapsed * (100 - pct)) / pct / 30) * 30) : null; // a rough guess from the pace so far, in half minutes
   useRunTitle(failed ? t('Stopped') : `${pct} % · ${stepTitle}`, finished);
   const calls = act.calls || 0;
@@ -66,6 +86,7 @@ export function Running({ rid, c, onRetry, busy, onBack, offline }) {
           <span className="rh-step">{t('Step {n} of {m}', { n: idx + 1, m: STEPS.length })}</span>
           <strong className="rh-title">{stepTitle}</strong>
           <span className="rh-sub">{p.sub?.total ? t(SUB[p.sub.kind] || '{d} of {n}', { d: p.sub.done, n: p.sub.total }) : failed ? '' : t('{p} % done, {r} % to go', { p: pct, r: 100 - pct })}</span>
+          <Chips by={act.by_model} className="hero" />
           <span className="rh-time"><Clock size={14} /> {failed ? t('Stopped after {t}', { t: fmtDur(elapsed) }) : t('Running for {t}', { t: fmtDur(elapsed) })}{left ? <> · {t('about {t} left', { t: left < 90 ? t('1 min') : t('{n} min', { n: Math.round(left / 60) }) })}</> : null}</span>
         </div>
       </div>
@@ -83,7 +104,7 @@ export function Running({ rid, c, onRetry, busy, onBack, offline }) {
             return (
               <li key={k} className={st}>
                 <span className="rs-ico">{st === 'done' ? <Check size={14} strokeWidth={2.6} /> : st === 'active' ? <Loader2 size={14} className="spin" /> : failed && i === idx ? <AlertTriangle size={14} /> : <CircleDashed size={14} />}</span>
-                <span className="rs-main"><strong>{t(title)}</strong><span className="mono">{t(agent)}</span></span>
+                <span className="rs-main"><strong>{t(title)}</strong><span className="mono">{t(agent)}</span>{st !== 'todo' && <Chips by={modelsOf[k]} />}</span>
                 {st === 'active' && p.sub?.total ? <span className="rs-pct">{Math.round((p.sub.done / p.sub.total) * 100)} %</span> : null}
                 {secs > 0 && st !== 'todo' && <span className="rs-time mono">{secs < 1 ? '' : fmtDur(secs)}</span>}
               </li>
