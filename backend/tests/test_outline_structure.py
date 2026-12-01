@@ -72,10 +72,12 @@ def test_the_authors_sections_comments_and_wishes_stay_when_the_structure_is_pro
     assert c.get(f"{base}/outline/info").json()["instructions"].startswith("Bitte Risiken")
 
 
-def test_a_switched_off_section_is_not_switched_on_again_by_a_new_proposal(case):
+def test_a_switched_off_section_of_the_author_is_not_switched_on_again_by_a_new_proposal(case):
     c, rid, base = case
     secs = c.post(f"{base}/outline/propose").json()["sections"]
-    off = secs[1]["key"]
+    mine = {"title": "Lieferantenaudit", "purpose": "Ergebnisse des Audits"}
+    secs = c.put(f"{base}/outline", json=[*secs, mine]).json()
+    off = next(s["key"] for s in secs if s["title"] == "Lieferantenaudit")
     c.put(f"{base}/outline", json=[{**s, "included": s["key"] != off} for s in secs])
     again = {s["key"]: s for s in c.post(f"{base}/outline/propose").json()["sections"]}
     assert again[off]["included"] is False
@@ -101,15 +103,15 @@ def test_the_structure_cannot_be_changed_after_the_research_started(case):
     assert c.put(f"{base}/outline/notes", json={"text": "zu spät"}).status_code in (200, 409)
 
 
-def test_the_order_the_author_made_by_hand_stays_unless_new_wishes_ask_for_another(case):
+def test_the_order_of_the_template_stays_and_a_section_of_the_author_keeps_its_place(case):
     c, rid, base = case
     secs = c.post(f"{base}/outline/propose").json()["sections"]
-    moved = [secs[2], *secs[:2], *secs[3:]]  # the author drags the third section to the top
-    c.put(f"{base}/outline", json=moved)
+    keys = [s["key"] for s in secs]
+    moved = [secs[2], *secs[:2], *secs[3:]]  # the author drags the third section to the top: the template's order wins
+    out = c.put(f"{base}/outline", json=moved).json()
+    assert [s["key"] for s in out] == keys
+    mine = {"title": "Lieferantenaudit", "purpose": "Ergebnisse des Audits"}
+    out = c.put(f"{base}/outline", json=[*secs[:2], mine, *secs[2:]]).json()  # an own section between the second and third template section
+    assert [s["title"] for s in out][2] == "Lieferantenaudit"
     again = c.post(f"{base}/outline/propose").json()["sections"]
-    assert [s["key"] for s in again] == [s["key"] for s in moved]
-    extra = c.put(f"{base}/outline", json=[*moved, {"title": "Lieferantenaudit"}]).json()
-    kept = c.post(f"{base}/outline/propose").json()["sections"]
-    assert [s["key"] for s in kept] == [s["key"] for s in extra]
-    wishes = c.post(f"{base}/outline/propose", json={"instructions": "Risiken zuerst"})  # the built-in rules cannot read wishes: the author's order stays (a language model may re-order)
-    assert [s["key"] for s in wishes.json()["sections"]] == [s["key"] for s in extra] and wishes.json()["info"]["agent_mode"] == "rules"
+    assert [s["title"] for s in again][2] == "Lieferantenaudit" and [s["key"] for s in again if s["locked"]] == keys

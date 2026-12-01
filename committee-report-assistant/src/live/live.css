@@ -413,3 +413,11 @@ select.lv-in { width: auto; height: 38px; padding-block: 0; }
 .lv-table tr.total td { border-top: 2px solid var(--line-strong); }
 .lv-table td.r, .lv-table th.r { white-space: nowrap; }
 .card-head { flex-wrap: wrap; gap: 4px 16px; }
+
+/* structure built on the uploaded template: its slides are locked, the overview lists every slide, suggestions are an offer */
+.st-frames { margin: 0; padding: 0 14px 12px; list-style: none; display: flex; flex-direction: column; gap: 4px; font-size: 14px; }
+.st-frames li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.st-lock { display: inline-flex; align-items: center; justify-content: center; width: 18px; color: var(--ink-3); }
+.st-sugg { margin-top: 14px; padding: 12px 14px; border: 1px dashed var(--line); border-radius: 12px; }
+.st-sugg-row { list-style: none; display: flex; align-items: flex-start; gap: 10px; margin-left: -18px; padding: 6px 0; }
+.st-sugg .st-list { list-style: none; padding-left: 18px; }

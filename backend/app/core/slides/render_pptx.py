@@ -110,7 +110,7 @@ def _bullet(par, level: int, size_px: float, cv: Canvas):
 
 
 class Deck:
-    def __init__(self, template: bytes | None, lang: str, style: dict | None = None):
+    def __init__(self, template: bytes | None, lang: str, style: dict | None = None, keep_all: bool = False):
         self.lang = lang
         self.theme = theme_of(template, style)
         self.template = bool(template)
@@ -121,6 +121,8 @@ class Deck:
             self.ref, self.prs = reference.of(template)
             ids = self.prs.slides._sldIdLst
             for i, sld in enumerate(list(ids)):
+                if keep_all:  # frame mode (render_frames): every slide of the template stays; the renderer fills them in place
+                    continue
                 if i == self.ref.cover:  # the cover of the reference stays: its pictures and texts are part of the look
                     self.cover_open = True
                     continue

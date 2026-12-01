@@ -8,7 +8,7 @@ from ..core.slides import normalise, numbers_not_in, scrub
 from ..core.slides.spec import parse_numbers
 from . import assets as assets_svc
 from ..models import Asset, Claim, Deck, Flag, SectionDraft, Slide, Source
-from . import frame as frame_svc
+from . import frame as frame_svc, frameplan
 from .outline import section_instructions
 from .ctx import brief_text, Context, claim_payload, current_claims, draft_of, get_report, log_event, outline, set_state
 from .jobs import Progress
@@ -61,6 +61,7 @@ def chart_numbers(charts: list[dict]) -> list[float]:
 
 
 def run_generate(ctx: Context, rid: str, prog: Progress, only: list[str] | None = None, instructions: dict[str, str] | None = None) -> None:
+    wanted_system = frameplan.system_wanted(ctx, rid)  # a template deck without a summary or decision slide gets none unless the author switched it on
     with ctx.db.session() as s:
         r = get_report(s, rid)
         set_state(s, r, "GENERATING")
@@ -156,7 +157,7 @@ def run_generate(ctx: Context, rid: str, prog: Progress, only: list[str] | None 
                 s.delete(x)
             s.flush()
             raw = story.get(name)
-            if raw:
+            if raw and wanted_system[key]:
                 sp, _ = normalise({**raw, "kind": "summary" if name == "summary" else "decision"}, lang)
                 sp, removed = scrub(sp, all_allowed, lang)
                 if sp["blocks"]:

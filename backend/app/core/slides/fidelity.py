@@ -54,3 +54,51 @@ def check(template: bytes, deck: bytes) -> list[str]:
         if d_slides[-1].slide_layout.name != t_slides[ref.closing].slide_layout.name:
             problems.append("the template's closing slide is not the last slide")
     return problems
+
+
+def check_frames(template: bytes, deck: bytes) -> list[str]:
+    """Is every slide of the template still in the deck, in its order, with everything the template itself says? (A template used as it is, not a previous report.)
+
+    For each slide of the template: the deck has it (the first slide of its group, copies of it may follow), with the same layout, and every text and picture that is not a place for the
+    author (heading, labels, column headers, fixed sentences, footers, agenda, thank-you ...) is still there, word for word, at the same place."""
+    from . import frames
+
+    problems = check(template, deck)
+    plan = frames.analyse(template, "template")
+    t_slides = list(Presentation(io.BytesIO(template)).slides)
+    d_slides = list(Presentation(io.BytesIO(deck)).slides)
+    pos = 0
+    for f, ts in zip(plan["frames"], t_slides):
+        if f["role"] == "hidden" and not any(f["regions"]):
+            pass
+        title = f["title"]
+        found = None
+        while pos < len(d_slides):
+            cand = d_slides[pos]
+            pos += 1
+            if cand.slide_layout.name == ts.slide_layout.name and (not title or any(" ".join(sh.text_frame.text.split()) == title for sh in cand.shapes if sh.has_text_frame)):
+                found = cand
+                break
+        if found is None:
+            problems.append(f"slide {f['n']} of the template ({title or f['role']}) is not in the deck, or not in its place")
+            pos = max(pos, 0)
+            continue
+        own = {int(r["shape"]) for r in f["regions"]}
+        own |= {int(f["title_shape"])} if f["role"] == "cover" and f.get("title_shape") else set()
+        by_id = {int(sh.shape_id): sh for sh in found.shapes}
+        for sh in ts.shapes:
+            sid = int(sh.shape_id)
+            if sid in own or (f["role"] == "cover" and sh.has_text_frame and sh.text_frame.text.strip()):
+                continue
+            if sid not in by_id:
+                problems.append(f"slide {f['n']}: '{(sh.text_frame.text[:40] if sh.has_text_frame else sh.name)}' of the template is missing")
+            elif sh.has_text_frame and sh.text_frame.text.strip() and " ".join(by_id[sid].text_frame.text.split()) != " ".join(sh.text_frame.text.split()):
+                problems.append(f"slide {f['n']}: the template's text '{sh.text_frame.text[:40]}' was changed")
+        for r in f["regions"]:
+            if r.get("label_shape") and int(r["label_shape"]) not in by_id and r["kind"] in ("text", "table", "chart", "lead") and f["role"] in ("content", "summary", "decision", "sources"):
+                problems.append(f"slide {f['n']}: the label '{r['label']}' of the template is missing")
+            if r["kind"] == "table":
+                tbl = next((sh for sh in found.shapes if sh.has_table), None)
+                if tbl is not None and [" ".join(c.text.split()) for c in tbl.table.rows[0].cells] != r.get("header"):
+                    problems.append(f"slide {f['n']}: the table header of the template was changed")
+    return problems

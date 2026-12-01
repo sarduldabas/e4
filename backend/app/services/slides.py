@@ -4,9 +4,9 @@ from __future__ import annotations
 import copy
 
 from ..core.slides.view import of as template_view
-from ..core.slides import build_pptx, claim_ids_of, clean_style, merge, normalise, numbers_not_in, pack_plan, parse_numbers, scrub, theme_of
+from ..core.slides import build_frames_pptx, build_pptx, claim_ids_of, clean_style, merge, normalise, numbers_not_in, pack_plan, parse_numbers, scrub, theme_of
 from ..core.slides.spec import bad_numbers, block_numbers
-from . import assets as assets_svc
+from . import assets as assets_svc, frameplan
 from ..models import Asset, Calculation, Claim, Deck, DeckSnapshot, Evidence, FileRow, Flag, Report, SectionDraft, Slide, Source
 from .ctx import Context, NotFound, StateError, current_claims, draft_of, get_report, log_event, outline, require_state
 from .numbers import allowed_numbers, section_numbers
@@ -21,7 +21,12 @@ def _t(lang: str, de: str, en: str) -> str:
 
 
 def order_map(s, rid: str) -> dict[str, int]:
-    return {**{o.key: o.position for o in outline(s, rid)}, **SYSTEM_ORDER}
+    rows = outline(s, rid)
+    if any(o.frame for o in rows):  # the report is built on the slides of the template: the deck follows their order
+        frames = (get_report(s, rid).outline_info or {}).get("frames")
+        if frames:
+            return frameplan.order_positions(frames, rows)
+    return {**{o.key: o.position for o in rows}, **SYSTEM_ORDER}
 
 
 def ordered(s, rid: str, ver: int) -> list[Slide]:
@@ -103,6 +108,7 @@ def put(s, rid: str, ver: int, section_key: str, position: int, spec: dict, *, u
 
 def refresh_system_slides(ctx: Context, rid: str) -> None:
     """Title and sources slides follow the content: recomputed whenever slides are generated or edited."""
+    want_sources = frameplan.system_wanted(ctx, rid)["_sources"]  # a template deck without a sources slide gets none
     with ctx.db.session() as s:
         r = get_report(s, rid)
         ver, lang = r.version_no, r.lang
@@ -130,7 +136,7 @@ def refresh_system_slides(ctx: Context, rid: str) -> None:
         upsert("_title", normalise({"kind": "title", "title": r.title, "subtitle": " · ".join(x for x in [r.committee, date, r.version] if x)}, lang)[0])
         rows = [[k, ", ".join(sorted(v - {""})) or "–"] for k, v in sorted(used.items())][:10]
         upsert("_sources", normalise({"kind": "sources", "layout": "table", "title": _t(lang, "Quellenverzeichnis", "Sources"), "blocks": [
-            {"slot": "table", "type": "table", "header": [_t(lang, "Quelle", "Source"), _t(lang, "Fundstellen", "Locations")], "rows": rows}]}, lang)[0] if used else None)
+            {"slot": "table", "type": "table", "header": [_t(lang, "Quelle", "Source"), _t(lang, "Fundstellen", "Locations")], "rows": rows}]}, lang)[0] if used and want_sources else None)
 
 
 def packed(s, rid: str, ver: int, lang: str, rows: list[Slide], specs: list[dict]) -> tuple[list[dict], list[list[int]]]:
@@ -182,12 +188,66 @@ def deck_specs(ctx: Context, rid: str) -> tuple[list[dict], dict[str, bytes], by
     return specs, images, tpl_bytes, lang
 
 
+def frame_inputs(ctx: Context, rid: str, plan: dict) -> tuple[dict[int, list[dict]], dict | None, list[tuple[int | None, dict]], dict[str, bytes], bytes, str, int]:
+    """What the template deck is filled with: the slide specs of each frame, the cover, the additional slides (with the frame they follow), pictures, the template, the language."""
+    wanted = frameplan.system_wanted(ctx, rid)
+    with ctx.db.session() as s:
+        r = get_report(s, rid)
+        lang = r.lang
+        rows = ordered(s, rid, r.version_no)
+        specs = [normalise(x.spec, lang)[0] if x.spec else normalise({"layout": "bullets", "title": x.title, "blocks": [{"slot": "bullets", "type": "bullets", "items": x.bullets}]}, lang)[0] for x in rows]
+        secs = sorted(outline(s, rid), key=lambda o: o.position)
+        fmap = {o.key: int(o.frame["n"]) for o in secs if o.frame}
+        anchor: dict[str, int | None] = {}
+        prev: int | None = None
+        for o in secs:
+            if o.frame:
+                prev = int(o.frame["n"])
+            else:
+                anchor[o.key] = prev
+        sysf = frameplan.system_frames(plan)
+        first_c, last_c = (min(fmap.values()), max(fmap.values())) if fmap else (None, None)
+        groups: dict[int, list[dict]] = {}
+        cover, extras = None, []
+        for x, sp in zip(rows, specs):
+            k = x.section_key
+            if k == "_title":
+                cover = sp
+            elif k in fmap:
+                groups.setdefault(fmap[k], []).append(sp)
+            elif k in ("_summary", "_decision", "_sources"):
+                if k in sysf:
+                    groups.setdefault(sysf[k], []).append(sp)
+                elif wanted.get(k):
+                    extras.append((None if k == "_sources" else (first_c - 1 if first_c and first_c > 1 else None) if k == "_summary" else last_c, sp))  # a slide the template does not have: behind the cover / the last section / before the thank-you slide
+            elif k == "_changes":
+                extras.append((None, sp))
+            else:
+                extras.append((anchor.get(k), sp))  # a section the author added: behind the template slide before it
+        assets = {a.id: a for a in s.query(Asset).filter_by(report_id=rid).all()}
+        images = {}
+        for sp in specs:
+            for b in sp["blocks"]:
+                a = assets.get(b.get("asset_id")) if b["type"] == "image" else None
+                if a and a.key:
+                    images[a.id] = ctx.store.get(a.key)
+        f = s.get(FileRow, plan["file"]["id"])
+        tpl = ctx.store.get(f.key)
+    return groups, cover, extras, images, tpl, lang, len(rows)
+
+
 def build_deck_file(ctx: Context, rid: str) -> dict:
     refresh_system_slides(ctx, rid)
-    specs, images, tpl, lang = deck_specs(ctx, rid)
-    with ctx.db.session() as s:
-        style = clean_style(get_report(s, rid).deck_style)
-    data = build_pptx(specs, template=tpl, lang=lang, images=images, style=style)
+    plan = frameplan.plan_of(ctx, rid)
+    if plan:  # the template's own slides are the deck: all of them stay, filled in place (core/slides/render_frames.py)
+        groups, cover, extras, images, tpl, lang, count = frame_inputs(ctx, rid, plan)
+        data = build_frames_pptx(tpl, groups, cover=cover, extras=extras, lang=lang, images=images, plan=plan)
+        specs = [None] * count
+    else:
+        specs, images, tpl, lang = deck_specs(ctx, rid)
+        with ctx.db.session() as s:
+            style = clean_style(get_report(s, rid).deck_style)
+        data = build_pptx(specs, template=tpl, lang=lang, images=images, style=style)
     with ctx.db.session() as s:
         r = get_report(s, rid)
         ver = r.version_no
@@ -244,7 +304,8 @@ def deck_view(ctx: Context, rid: str) -> dict:
         tpl, basis = reference_deck(s, rid)
         rows = ordered(s, rid, ver)
         specs = [normalise(x.spec or {"layout": "bullets", "title": x.title, "blocks": [{"slot": "bullets", "type": "bullets", "items": x.bullets}]}, lang)[0] for x in rows]
-        _, groups = packed(s, rid, ver, lang, rows, specs)
+        frame_mode = bool((r.outline_info or {}).get("frames")) and any(o.frame for o in outline(s, rid))
+        _, groups = ([], [[i] for i in range(len(rows))]) if frame_mode else packed(s, rid, ver, lang, rows, specs)  # the template's slides are not packed together
         joins = {g[k] for g in groups for k in range(len(g) - 1)}  # a slide that shares its page with the next one in the file
         flags = s.query(Flag).filter_by(report_id=rid, version_no=ver, status="open").all()
         sys_titles = {"_title": _t(lang, "Titel", "Title"), "_summary": _t(lang, "Management Summary", "Executive summary"), "_decision": _t(lang, "Beschluss", "Decision"),
@@ -265,7 +326,7 @@ def deck_view(ctx: Context, rid: str) -> dict:
         undo = s.query(DeckSnapshot).filter_by(report_id=rid).order_by(DeckSnapshot.created_at.desc()).first()
         return {"version": r.version, "state": r.state, "has_file": bool(d), "slides": slides, "theme": theme, "style": clean_style(r.deck_style),
                 "template": tpl.name if tpl else None, "design": {"basis": basis, "name": tpl.name if tpl else None}, "attention": attention(s, rid, ver, slides, titles), "export": {"slides": len(groups), "shared": sum(1 for g in groups if len(g) > 1)},
-                "ai_undo": {"label": undo.label} if undo else None}
+                "ai_undo": {"label": undo.label} if undo else None, "template_mode": frame_mode}
 
 
 # ---------------------------------------------------------------------------------------------- editing

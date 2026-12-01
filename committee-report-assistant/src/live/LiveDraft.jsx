@@ -2,7 +2,7 @@
 // on the slide itself or changed by asking AI (one slide, one section or the whole deck), and everything is saved as you go. There is no approval step:
 // the saved draft is the final version, and downloading it is recorded.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowLeft, Check, ChevronLeft, ChevronRight, Download, FileText, Globe, Info, Layers, Loader2, Plus, Send, Sparkles, Trash2, Undo2, UserRound, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, ChevronLeft, ChevronRight, Download, FileText, Globe, Info, Layers, Loader2, Lock, Plus, Send, Sparkles, Trash2, Undo2, UserRound, X } from 'lucide-react';
 import { t } from '../i18n.js';
 import { api, saveBlob } from './client.js';
 import { Empty, errText, Spin, useAction } from './kit.jsx';
@@ -228,6 +228,7 @@ function Editor({ rid, c, reload, layouts, lang, toast }) {
               <SlideCanvas key={slide.id} spec={slide.spec} tview={slide.tview} layouts={layouts} theme={theme} page={idx + 1} lang={lang} rid={rid} onChange={editable && !slide.locked ? edit : undefined} />
             </div>
           </div>
+          {deck.template_mode && <p className="canvas-hint"><Lock size={13} /> {t('The preview shows the content only. The PowerPoint file you download keeps every slide of your template exactly: wording, colours, fonts and order.')}</p>}
           <p className="canvas-hint"><Info size={13} /> {slide.locked ? t('This slide is generated from the others and cannot be edited.') : editable ? t('Click any text on the slide to edit it.') : t('The draft is being updated; editing is back in a moment.')}</p>
           {res?.warnings?.map((n, i) => <p key={i} className="canvas-hint"><AlertTriangle size={13} /> {n}</p>)}
           {sources.length > 0 && (

@@ -113,6 +113,7 @@ export default function LiveBrief({ rid, c, reload, lang, toast, go, autoVoice }
   const ready = topic.length >= 3 && ((f?.text || '').trim().length >= 20 || files.length > 0);
   useDebouncedEffect(() => { tried.current = true; propose(); }, [ready, files.length], 2200, open && ready && secs !== null && secs.length === 0 && !tried.current && !busy);
   useDebouncedEffect(() => run('osave', async () => { const sent = JSON.stringify(secs); const out = await api.putOutline(rid, secs); if (JSON.stringify(secs) === sent) { outlineDirty.current = false; setSecs(out); } }), [JSON.stringify(secs)], 900, outlineDirty.current && !!secs && open);
+  const toggleSystem = (key, on) => run('osys', async () => { await api.putOutline(rid, [...(secs || []), { system: key, included: on }]); const r = await api.outlineInfo(rid); setInfo(r.info); });
   const editSecs = (fn) => { outlineDirty.current = true; setSecs((s) => fn(s.map((x) => ({ ...x })))); };
 
   // ----- files -----
@@ -262,7 +263,7 @@ export default function LiveBrief({ rid, c, reload, lang, toast, go, autoVoice }
           </section>
 
           <StructureCard open={open} secs={secs} editSecs={editSecs} busy={busy} propose={propose} info={info} wishes={wishes} setWishes={setWishes} saveWishes={saveWishes}
-            wishesChanged={wishes.trim() !== wishesUsed && secs.length > 0} />
+            wishesChanged={wishes.trim() !== wishesUsed && secs.length > 0} toggleSystem={toggleSystem} />
         </div>
 
         <aside className="brief-side">

@@ -116,6 +116,11 @@ For each slide ("storyline.slides" slides; fewer only if the content is thin) re
   A key figure is a short number: "≥ 60" with the object in the label, never a sentence in "value" or "unit".
 - "notes": speaker notes in 3-5 sentences: what to say beyond the slide, the caveats and the open points of the section, from the claims only.
 - Every block cites claim_ids/calc_ids that support it. Use all important approved claims across the slides; do not add statements.
+- FIXED TEMPLATE SLIDE: if "instruction" begins with "FESTE FOLIE DER VORLAGE" / "FIXED TEMPLATE SLIDE", the slide already exists in the committee's template and is filled in place. Then: write exactly
+  ONE slide per such instruction (more only if the content clearly cannot fit, then continue with the same structure), keep the template's heading and the places' labels untouched (your "title" is the message
+  and goes only where the instruction says), give one block per place in the order listed (a text place -> one bullets block, a table place -> a table block with exactly the listed column headers, a chart
+  place -> a chart block, a picture place -> an image block), choose the layout that has those blocks, and leave out any element the template has no place for (key figures, callouts) unless it is needed for the message:
+  then put it in the last bullets block. If a place cannot be filled from the claims, leave that block out; never invent content for it.
 If "instruction" is given, revise "previous_slides" accordingly. If "issues" are given, fix exactly those (a number not found in the ledger must be removed or replaced by one from "numbers").
 {LAYOUT_HELP}
 {BLOCK_HELP}"""

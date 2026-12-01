@@ -44,17 +44,21 @@ def test_steps_are_refused_in_the_wrong_state(case):
     assert c.get(f"{base}/case").json()["state"] == "OUTLINE_REVIEW"
 
 
-def test_outline_edits_are_kept_and_removed_sections_stay_out(case):
+def test_template_sections_are_locked_and_the_authors_own_sections_are_free(case):
+    """The uploaded template is final: its slides cannot be renamed, switched off, removed or reordered. What the author adds is theirs."""
     c, rid, base = case
     secs = c.post(f"{base}/outline/propose").json()["sections"]
-    edited = [{**s, "title": "Kosten der Optionen"} if s["key"] == "optionen-und-kosten" else s for s in secs if s["key"] != "zeitplan-und-meilensteine"]
+    assert secs and all(s["locked"] for s in secs)
+    edited = [{**s, "title": "Kosten der Optionen", "included": False} if s["key"] == "optionen-und-kosten" else s for s in secs if s["key"] != "zeitplan-und-meilensteine"]
     edited.append({"title": "Anhang Lieferantenbewertung", "purpose": "Details"})
     out = c.put(f"{base}/outline", json=edited).json()
     by = {s["key"]: s for s in out}
-    assert by["optionen-und-kosten"]["title"] == "Kosten der Optionen" and by["optionen-und-kosten"]["origin"] == "user"
-    assert by["zeitplan-und-meilensteine"]["included"] is False and by["anhang-lieferantenbewertung"]["origin"] == "user"
-    again = c.post(f"{base}/outline/propose").json()["sections"]  # a new proposal must not undo the user's edits
-    assert {s["key"]: s for s in again}["optionen-und-kosten"]["title"] == "Kosten der Optionen"
+    assert by["optionen-und-kosten"]["title"] == "Optionen und Kosten" and by["optionen-und-kosten"]["included"] is True  # heading and presence are the template's
+    assert by["zeitplan-und-meilensteine"]["included"] is True  # a template slide comes back when it is taken out
+    assert [s["key"] for s in out if s["locked"]] == [s["key"] for s in secs]  # in the template's order
+    assert by["anhang-lieferantenbewertung"]["origin"] == "user" and by["anhang-lieferantenbewertung"]["locked"] is False
+    again = {s["key"]: s for s in c.post(f"{base}/outline/propose").json()["sections"]}  # a new proposal keeps what the author added
+    assert again["anhang-lieferantenbewertung"]["title"] == "Anhang Lieferantenbewertung"
 
 
 def test_research_builds_a_traceable_ledger(case):
@@ -143,8 +147,8 @@ def test_deck_is_built_from_approved_claims_with_sources_and_native_chart(case):
     assert kinds[0] == "title" and "summary" in kinds and "decision" in kinds and kinds[-1] == "sources"
     assert d["has_file"] and all(b["claim_ids"] for s in d["slides"] if s["kind"] in ("content", "summary") for b in s["bullets"])
     prs = Presentation(io.BytesIO(c.get(f"{base}/deck/download").content))
-    shared = sum(1 for s in d["slides"] if s["shares_with_next"])
-    assert len(prs.slides) - 1 == len(d["slides"]) - shared == d["export"]["slides"]  # the template's closing slide ("Vielen Dank") is kept, at the end
+    assert not any(s["shares_with_next"] for s in d["slides"])  # the template's slides are not packed together
+    assert len(prs.slides) >= 8  # every slide of the template (8) is in the file, the sources slide and any continuation slides come on top
     assert prs.slides[len(prs.slides) - 1].shapes.title.text_frame.text == "Vielen Dank"
     assert any(getattr(sh, "has_chart", False) and sh.has_chart for s in prs.slides for sh in s.shapes)
     notes = " ".join(s.notes_slide.notes_text_frame.text for s in prs.slides if s.has_notes_slide)

@@ -8,6 +8,7 @@ import unicodedata
 
 from ..core.ingest import read_structure
 from ..models import Evidence, FileRow, InterviewTurn, OutlineSection, Source
+from . import frameplan
 from .ctx import brief_text, Context, StateError, get_report, log_event, outline, require_state, set_state
 
 
@@ -20,7 +21,7 @@ def slugify(text: str) -> str:
 def section_view(o: OutlineSection) -> dict:
     return {"key": o.key, "title": o.title, "purpose": o.purpose, "layout": o.layout, "required_inputs": o.required_inputs,
             "suggested_slides": o.suggested_slides, "origin": o.origin, "included": o.included, "position": o.position,
-            "guidance": o.guidance or "", "basis": o.basis or "", "rationale": o.rationale or "", "note": o.note or ""}
+            "guidance": o.guidance or "", "basis": o.basis or "", "rationale": o.rationale or "", "note": o.note or "", "locked": bool(o.frame), "frame": o.frame}
 
 
 MAX_REFERENCES = 2  # templates and previous reports each: the newest ones
@@ -95,12 +96,17 @@ def _propose_outline(ctx: Context, rid: str, instructions: str | None = None) ->
                    "current_outline": current, "instructions": notes_text, "materials": sources}
     refs = references_of(ctx, rid)
     payload["references"] = refs
+    fplan = frameplan.plan_of(ctx, rid)  # a PowerPoint template (or previous report) fixes the structure: its slides are the sections
     env = ctx.runner.run_env("template-analyst", payload, report_id=rid)
     out = env["output"]
+    suggestions: list[dict] = []
     with ctx.db.session() as s:
         r = get_report(s, rid)
         require_state(r, "SETUP", "OUTLINE_REVIEW")
         old = s.query(OutlineSection).filter_by(report_id=rid).all()
+        if fplan:
+            out, suggestions = frameplan.merge_with_analyst(fplan, out, refs, r.lang, old)
+            author_order = False
         keep_author_order = author_order and not (wishes_changed and env.get("mode") == "llm")  # new wishes may ask for another order: a language model can follow them, the rules cannot
         by_title = {o.title.strip().lower(): o for o in old}
         by_key = {o.key: o for o in old}
@@ -138,13 +144,19 @@ def _propose_outline(ctx: Context, rid: str, instructions: str | None = None) ->
             items = at
         for pos, (sec, row) in enumerate(items):
             row.position = pos
-            if row.origin == "agent" or not row.title:
-                row.title, row.purpose = sec["title"], sec.get("purpose", "")
+            if sec.get("frame"):  # a slide of the template: its heading is the template's, it stays in the report, in its place
+                row.title, row.purpose, row.frame, row.included, row.origin = sec["title"], sec.get("purpose", ""), sec["frame"], True, "agent"
+            elif row.origin == "agent" or not row.title:
+                row.title, row.purpose, row.frame = sec["title"], sec.get("purpose", ""), None
             row.layout = sec.get("layout") or row.layout
             row.required_inputs = sec.get("required_inputs") or row.required_inputs or []
             row.suggested_slides = sec.get("suggested_slides", row.suggested_slides or 1)
             row.guidance, row.basis, row.rationale = sec.get("guidance", ""), sec.get("basis", ""), sec.get("rationale", "")
-        r.outline_info = {"order_by_author": keep_author_order, "wishes_used": r.outline_notes, "mode": _mode_of(refs), "reading": out.get("reading", ""), "dropped": out.get("dropped", []), "open_points": out.get("open_points", []), "notes": out.get("notes"),
+        extra = {}
+        if fplan:
+            extra = {"structure": "frames", "frame_source": fplan.get("mode"), "frame_file": (fplan.get("file") or {}).get("name"), "frames": frameplan.overview(fplan, r.lang),
+                     "suggestions": suggestions, "extras": (r.outline_info or {}).get("extras", {})}
+        r.outline_info = {**extra, "order_by_author": keep_author_order, "wishes_used": r.outline_notes, "mode": _mode_of(refs), "reading": out.get("reading", ""), "dropped": out.get("dropped", []), "open_points": out.get("open_points", []), "notes": out.get("notes"),
                           "agent_mode": env.get("mode"), "references": [{"role": x["role"], "name": x["name"], "kind": x.get("kind", ""), "fill": x.get("fill", ""), "units": x.get("unit_count", 0),
                                                                            "warnings": x.get("warnings", [])} for x in refs]}
         set_state(s, r, "OUTLINE_REVIEW")
@@ -178,6 +190,8 @@ def section_instructions(s, rid: str) -> dict[str, str]:
         parts = []
         if o.guidance:
             parts.append(("Vorgabe aus Template/Vorbericht (kein Beleg, keine Zahlen daraus übernehmen): " if de else "Guidance from the template / previous report (not evidence, take no figures from it): ") + o.guidance)
+        if o.frame and o.frame.get("describe"):
+            parts.append(o.frame["describe"])  # the places of the template slide this section fills (for the slide writer; the analysis does not see it)
         if (o.note or "").strip():
             parts.append(("Hinweis des Autors zu diesem Abschnitt: " if de else "Author's note on this section: ") + o.note.strip())
         if r.outline_notes:
@@ -200,6 +214,11 @@ def update_outline(ctx: Context, rid: str, sections: list[dict]) -> list[dict]:
         require_state(r, "SETUP", "OUTLINE_REVIEW", "COLLECTING")
         old = {o.key: o for o in s.query(OutlineSection).filter_by(report_id=rid).all()}
         before = [o.key for o in sorted(old.values(), key=lambda o: o.position)]
+        extras = dict((r.outline_info or {}).get("extras", {}))
+        for sec in sections:  # the summary and decision slide a template does not have: switched on or off here
+            if sec.get("system") in ("summary", "decision"):
+                extras[sec["system"]] = bool(sec.get("included", True))
+        sections = [x for x in sections if not x.get("system")]
         seen: set[str] = set()
         order: list[str] = []
         for pos, sec in enumerate(sections):
@@ -215,22 +234,41 @@ def update_outline(ctx: Context, rid: str, sections: list[dict]) -> list[dict]:
             if not row:
                 row = OutlineSection(report_id=rid, key=key, origin="user")
                 s.add(row)
-            edited = row.title != title or row.purpose != sec.get("purpose", row.purpose)
-            row.position, row.title = pos, title
+                old[key] = row
+            locked = bool(row.frame)  # a slide of the uploaded template: heading and presence are the template's
+            edited = (not locked) and (row.title != title or row.purpose != sec.get("purpose", row.purpose))
+            row.position = pos
+            if not locked:
+                row.title = title
             row.purpose = sec.get("purpose", row.purpose or "")
             row.layout = sec.get("layout", row.layout)
             row.required_inputs = sec.get("required_inputs", row.required_inputs or [])
             row.suggested_slides = max(1, min(int(sec.get("suggested_slides", row.suggested_slides or 1)), 4))
-            row.included = bool(sec.get("included", True))
+            row.included = True if locked else bool(sec.get("included", True))
             if "note" in sec:
                 note = (sec.get("note") or "").strip()[:1000] or None
                 edited = edited or note != (row.note or None)
                 row.note = note
             if edited and row.origin == "agent":
                 row.origin = "user"
+        locked_rows = sorted([o for o in old.values() if o.frame], key=lambda o: int(o.frame.get("n", 0)))
+        lk = [o.key for o in locked_rows]
+        for i, k in enumerate(lk):  # a template slide cannot be taken out: it comes back behind the one before it
+            if k not in order:
+                prevk = lk[i - 1] if i else None
+                order.insert(order.index(prevk) + 1 if prevk in order else 0, k)
+                seen.add(k)
+                old[k].included = True
+        slots = [i for i, k in enumerate(order) if k in lk]
+        for i, k in zip(slots, lk):  # and the template's order stays
+            order[i] = k
+        for pos, k in enumerate(order):
+            old[k].position = pos
         for k, row in old.items():
             if k not in seen:
                 row.included = False  # kept in the ledger, out of the report
+        if extras != (r.outline_info or {}).get("extras", {}):
+            r.outline_info = {**(r.outline_info or {}), "extras": extras}
         if [k for k in before if k in seen] != [k for k in order if k in before]:  # the author moved sections: a later proposal keeps that order
             r.outline_info = {**(r.outline_info or {}), "order_by_author": True}
         log_event(s, rid, "outline_edited", sections=len(seen))

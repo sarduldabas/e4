@@ -1,6 +1,22 @@
 // German dictionary. Keys are the English UI strings; a missing key falls back to English.
 // Formal register (Sie). Keep {tokens}, %QC% and {n} citation markers exactly as in the key.
 export default {
+ "The preview shows the content only. The PowerPoint file you download keeps every slide of your template exactly: wording, colours, fonts and order.": "Die Vorschau zeigt nur den Inhalt. Die heruntergeladene PowerPoint-Datei behält jede Folie Ihrer Vorlage exakt bei: Wortlaut, Farben, Schriften und Reihenfolge.",
+ "Your template is final: every slide of it stays in the report, in this order, with its own wording, colours and fonts. The sections below are its slides that get content. You can add your own sections and comments.": "Ihre Vorlage ist verbindlich: Jede ihrer Folien bleibt in dieser Reihenfolge mit eigenem Wortlaut, eigenen Farben und Schriften im Bericht. Die Abschnitte unten sind die Folien der Vorlage, die Inhalt erhalten. Sie können eigene Abschnitte und Kommentare ergänzen.",
+ "Your previous report is the template: its slides, order and look are taken over. The sections below are its slides that get new content; headings follow the new messages. You can add your own sections and comments.": "Ihr letzter Bericht dient als Vorlage: Folien, Reihenfolge und Aussehen werden übernommen. Die Abschnitte unten sind seine Folien, die neuen Inhalt erhalten; die Überschriften folgen den neuen Aussagen. Sie können eigene Abschnitte und Kommentare ergänzen.",
+ "Your previous report is only a reference for depth and content; the template decides the structure.": "Ihr letzter Bericht dient nur als Referenz für Tiefe und Inhalt; die Vorlage bestimmt die Struktur.",
+ "Your template: {n} slides, all kept": "Ihre Vorlage: {n} Folien, alle bleiben erhalten",
+ "(no heading)": "(ohne Überschrift)",
+ "Cover": "Titelfolie",
+ "Closing": "Schlussfolie",
+ "Fixed": "Fest",
+ "Hidden": "Ausgeblendet",
+ "Summary": "Zusammenfassung",
+ "Suggestions that are not in your template": "Vorschläge, die nicht in Ihrer Vorlage stehen",
+ "These are my options, not part of your template. Nothing is added unless you add it.": "Das sind meine Optionen, kein Teil Ihrer Vorlage. Es wird nichts hinzugefügt, wenn Sie es nicht selbst hinzufügen.",
+ "Suggested, added by you": "Vorgeschlagen, von Ihnen hinzugefügt",
+ "A slide of your template: it stays as it is": "Eine Folie Ihrer Vorlage: sie bleibt, wie sie ist",
+ "The heading is the template's": "Die Überschrift stammt aus der Vorlage",
  "Assessed by the brief agent": "Bewertet vom Briefing-Agenten",
  "Assessed by the brief agent (AI)": "Bewertet vom Briefing-Agenten (KI)",
  "Speech input is not supported in this browser. Please use Chrome or Edge.": "Spracheingabe wird von diesem Browser nicht unterstützt. Bitte nutzen Sie Chrome oder Edge.",

@@ -120,6 +120,7 @@ class OutlineSection(Base):
     basis: Mapped[str | None] = mapped_column(String(200), nullable=True)  # where the section comes from ("Template, slide 4")
     rationale: Mapped[str | None] = mapped_column(String(400), nullable=True)  # why it is in the structure and at this place
     note: Mapped[str | None] = mapped_column(Text, nullable=True)  # the author's own comment on the section
+    frame: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # a section that is a slide of the uploaded template: {"n", "mode", "role"}; its title, place and presence are fixed
 
 
 class InterviewTurn(Base):

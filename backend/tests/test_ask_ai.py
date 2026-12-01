@@ -232,7 +232,8 @@ def test_a_new_version_keeps_the_closed_deck_as_a_file_and_work_goes_on_in_the_n
     s1 = content_slides(deck(c, base))[0]
     assert c.delete(f"{base}/deck/slides/{s1['id']}").status_code == 204
     assert len(Presentation(io.BytesIO(c.get(f"{base}/versions/1/download").content)).slides) == n_v1
-    assert len(Presentation(io.BytesIO(c.get(f"{base}/deck/download").content)).slides) < n_v1
+    assert c.get(f"{base}/deck/download").content != old_file.content  # the file of v2 follows the work; the template's slide of the deleted section stays in it (marked open)
+    assert len(Presentation(io.BytesIO(c.get(f"{base}/deck/download").content)).slides) <= n_v1
     assert c.post(f"{base}/deck/ask/undo").status_code == 409  # an undo does not reach back into the closed version
     assert c.get(f"{base}/versions/9/download").status_code == 404
     third = c.post(f"{base}/versions").json()
