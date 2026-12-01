@@ -71,7 +71,7 @@ def check_frames(template: bytes, deck: bytes) -> list[str]:
     for f, ts in zip(plan["frames"], t_slides):
         if f["role"] == "hidden" and not any(f["regions"]):
             pass
-        title = f["title"]
+        title = f["title"] if f.get("title_shape") else ""  # a heading that the layout draws is not a text of the slide
         found = None
         while pos < len(d_slides):
             cand = d_slides[pos]

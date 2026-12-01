@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import copy
+import json
+import re
 
+from ..core.slides import raster
 from ..core.slides.view import of as template_view
 from ..core.slides import build_frames_pptx, build_pptx, claim_ids_of, clean_style, merge, normalise, numbers_not_in, pack_plan, parse_numbers, scrub, theme_of
 from ..core.slides.spec import bad_numbers, block_numbers
-from . import assets as assets_svc, frameplan
+from . import assets as assets_svc, deckqa, frameplan
 from ..models import Asset, Calculation, Claim, Deck, DeckSnapshot, Evidence, FileRow, Flag, Report, SectionDraft, Slide, Source
 from .ctx import Context, NotFound, StateError, current_claims, draft_of, get_report, log_event, outline, require_state
 from .numbers import allowed_numbers, section_numbers
@@ -236,18 +239,48 @@ def frame_inputs(ctx: Context, rid: str, plan: dict) -> tuple[dict[int, list[dic
     return groups, cover, extras, images, tpl, lang, len(rows)
 
 
-def build_deck_file(ctx: Context, rid: str) -> dict:
+def deck_preview(ctx: Context, rid: str) -> dict:
+    """The deck as it is now, as pictures of the finished file (one per slide, made by LibreOffice: a close view of PowerPoint, not PowerPoint itself); kept by the content of the file,
+    so a deck that has not changed is not drawn again. {"available": False} where pictures cannot be made: the page then shows its own drawing."""
+    if not raster.available():
+        return {"available": False, "pages": 0, "digest": ""}
+    built = build_deck_file(ctx, rid)
+    data = ctx.store.get(built["key"])
+    dg = raster.digest(data)
+    meta = f"previews/{rid}/{dg}/meta.json"
+    if ctx.store.exists(meta):
+        return json.loads(ctx.store.get(meta))
+    pics = raster.pngs(data, 80)
+    if not pics:
+        return {"available": False, "pages": 0, "digest": dg}
+    for i, png in enumerate(pics, 1):
+        ctx.store.put(f"previews/{rid}/{dg}/{i}.png", png)
+    out = {"available": True, "pages": len(pics), "digest": dg}
+    ctx.store.put(meta, json.dumps(out).encode())
+    return out
+
+
+def deck_preview_page(ctx: Context, rid: str, digest: str, n: int) -> bytes:
+    key = f"previews/{rid}/{re.sub(r'[^0-9a-f]', '', digest)[:16]}/{int(n)}.png"
+    if not ctx.store.exists(key):
+        raise NotFound("no preview picture")
+    return ctx.store.get(key)
+
+
+def build_deck_file(ctx: Context, rid: str, full_check: bool = False) -> dict:
     refresh_system_slides(ctx, rid)
     plan = frameplan.plan_of(ctx, rid)
     if plan:  # the template's own slides are the deck: all of them stay, filled in place (core/slides/render_frames.py)
         groups, cover, extras, images, tpl, lang, count = frame_inputs(ctx, rid, plan)
         data = build_frames_pptx(tpl, groups, cover=cover, extras=extras, lang=lang, images=images, plan=plan)
         specs = [None] * count
+        qa_args = (tpl, data, plan, lang)
     else:
         specs, images, tpl, lang = deck_specs(ctx, rid)
         with ctx.db.session() as s:
             style = clean_style(get_report(s, rid).deck_style)
         data = build_pptx(specs, template=tpl, lang=lang, images=images, style=style)
+        qa_args = None
     with ctx.db.session() as s:
         r = get_report(s, rid)
         ver = r.version_no
@@ -260,6 +293,11 @@ def build_deck_file(ctx: Context, rid: str) -> dict:
             s.delete(old)
             s.flush()
         s.add(Deck(report_id=rid, version_no=ver, key=key, slide_count=len(specs), changes=changes, storyline=storyline))
+    if qa_args:  # a deck built inside the author's template is checked against it
+        try:
+            deckqa.check(ctx, rid, ver, qa_args[3], qa_args[0], qa_args[1], qa_args[2], full=full_check)
+        except Exception:  # noqa: BLE001  a failing check must never cost the author the deck
+            pass
     return {"key": key, "slides": len(specs)}
 
 
@@ -326,7 +364,8 @@ def deck_view(ctx: Context, rid: str) -> dict:
         undo = s.query(DeckSnapshot).filter_by(report_id=rid).order_by(DeckSnapshot.created_at.desc()).first()
         return {"version": r.version, "state": r.state, "has_file": bool(d), "slides": slides, "theme": theme, "style": clean_style(r.deck_style),
                 "template": tpl.name if tpl else None, "design": {"basis": basis, "name": tpl.name if tpl else None}, "attention": attention(s, rid, ver, slides, titles), "export": {"slides": len(groups), "shared": sum(1 for g in groups if len(g) > 1)},
-                "ai_undo": {"label": undo.label} if undo else None, "template_mode": frame_mode}
+                "ai_undo": {"label": undo.label} if undo else None, "template_mode": frame_mode,
+                "template_check": deckqa.stored(ctx, rid, ver) if frame_mode else None}
 
 
 # ---------------------------------------------------------------------------------------------- editing

@@ -3,15 +3,18 @@
 An uploaded PowerPoint template is final: each of its slides is a frame (core/slides/frames.py), the report keeps all of them in order, and the sections of the outline ARE the
 frames that have something to fill. If only a previous report is uploaded (as PowerPoint), it is read the same way and its frames become the structure. If both are uploaded,
 the template governs and the previous report is only a reference for depth. Only without any PowerPoint reference does the outline come from the topic.
-Nothing here asks a language model for the structure: it is read in code, so it cannot be reworded, merged or dropped.
+The structure is read by a program and checked by a vision model (the template-reader, core/slides/blueprint.py); the model only names shapes of the file, so a slide cannot be reworded, merged or dropped.
 """
 from __future__ import annotations
 
+import base64
+import collections
+import hashlib
 import json
 import re
 import unicodedata
 
-from ..core.slides import frames as fr
+from ..core.slides import blueprint as bp, frames as fr, raster
 from ..models import FileRow
 from .ctx import Context
 
@@ -36,24 +39,114 @@ def source(s, rid: str) -> tuple[FileRow | None, str]:
     return None, "none"
 
 
-def plan_of(ctx: Context, rid: str) -> dict | None:
-    """The frames of the reference deck (read once, kept next to the file); None when the report has no PowerPoint template or previous report to build on."""
+BLUEPRINT = "v5"
+
+
+def _blueprint_key(sha: str, mode: str) -> str:
+    return f"blueprints/{sha}-{mode}-{BLUEPRINT}.json"
+
+
+def _corrections_key(sha: str, mode: str) -> str:
+    return f"blueprints/{sha}-{mode}-corrections.json"
+
+
+def read_corrections(ctx: Context, sha: str, mode: str) -> dict:
+    k = _corrections_key(sha, mode)
+    try:
+        return json.loads(ctx.store.get(k)) if ctx.store.exists(k) else {}
+    except ValueError:
+        return {}
+
+
+def apply_corrections(plan: dict, corr: dict) -> dict:
+    """What the author corrected on this template ("this is not a place to write"), applied on every report that uses it."""
+    drop = {(int(x["n"]), int(x["shape"])) for x in corr.get("not_places", [])}
+    if not drop:
+        return plan
+    for f in plan["frames"]:
+        f["regions"] = [r for r in f["regions"] if (f["n"], int(r["shape"])) not in drop]
+        for k, r in enumerate(f["regions"], 1):
+            r["id"] = f"r{k}"
+    return plan
+
+
+def not_a_place(ctx: Context, rid: str, n: int, shape: int) -> dict:
+    """The author says a box of the template is not a place to write: it is remembered for this template file, for this report and every other one on it. The next structure proposal leaves it out."""
+    with ctx.db.session() as s:
+        f, mode = source(s, rid)
+        if f is None:
+            return {"ok": False}
+        key = f.key
+    sha = hashlib.sha1(ctx.store.get(key)).hexdigest()[:20]
+    corr = read_corrections(ctx, sha, mode)
+    mark = {"n": int(n), "shape": int(shape)}
+    if mark not in corr.setdefault("not_places", []):
+        corr["not_places"].append(mark)
+    ctx.store.put(_corrections_key(sha, mode), json.dumps(corr).encode())
+    return {"ok": True, "corrections": len(corr["not_places"])}
+
+
+def _look(ctx: Context, rid: str, data: bytes, plan: dict) -> tuple[list[dict], str]:
+    """The template-reader looks at the slides (a numbered picture of each, with the facts of the file); returns (its reading, "vision" | "code")."""
+    fa = bp.facts(data)
+    pics = raster.pngs(data, 80) if raster.available() else []
+    slides = []
+    for i, f in enumerate(plan["frames"]):
+        img = ""
+        if i < len(pics):
+            img = "data:image/png;base64," + base64.b64encode(bp.annotate(pics[i], fa[i]["shapes"])).decode()
+        slides.append({"n": f["n"], "image": img, "shapes": fa[i]["shapes"], "layout_texts": fa[i]["layout_texts"], "code": bp.code_read(f)})
+    reads, by = [], "code"
+    for k in range(0, len(slides), 6):
+        env = ctx.runner.run_env("template-reader", {"lang": "en", "mode": plan.get("mode", "template"), "slides": slides[k:k + 6]}, report_id=rid)
+        reads += env["output"].get("slides", [])
+        if env.get("mode") == "llm":
+            by = "vision"
+    return reads, by
+
+
+def build_blueprint(ctx: Context, rid: str, data: bytes, mode: str) -> dict | None:
+    """The blueprint of a PowerPoint template: the frames read by the program, checked by the eye of the template-reader, enriched with requirements and room, footer fields."""
+    plan = fr.analyse(data, mode)
+    if not fr.usable(plan):
+        return None
+    dis: list[dict] = []
+    by = "code"
+    try:
+        reads, by = _look(ctx, rid, data, plan)
+        if reads:
+            plan, dis = bp.apply(data, plan, reads)
+    except Exception:  # noqa: BLE001  the program's reading stands: a missing picture or model must never block the author
+        by = "code"
+    bp.enrich(plan)
+    plan["reading"] = {"by": by, "disagreements": dis, "fields": bp.fields(data, plan)}
+    return plan
+
+
+def plan_of(ctx: Context, rid: str, refresh: bool = False) -> dict | None:
+    """The frames of the reference deck, as the blueprint of the template (read once per template file, kept by its content: every report on the same template reuses it);
+    None when the report has no PowerPoint template or previous report to build on. `refresh` reads it again (a vision reading replaces a program-only one)."""
     with ctx.db.session() as s:
         f, mode = source(s, rid)
         if f is None:
             return None
         fid, key, name = f.id, f.key, f.name
-    cache = f"reports/{rid}/frames/{fid}-{mode}-v3.json"
-    if ctx.store.exists(cache):
+    data = ctx.store.get(key)
+    sha = hashlib.sha1(data).hexdigest()[:20]
+    cache = _blueprint_key(sha, mode)
+    plan = None
+    if not refresh and ctx.store.exists(cache):
         try:
-            return json.loads(ctx.store.get(cache))
+            plan = json.loads(ctx.store.get(cache))
         except ValueError:
-            pass
-    plan = fr.analyse(ctx.store.get(key), mode)
-    if not fr.usable(plan):
-        return None
-    plan["file"] = {"id": fid, "name": name}
-    ctx.store.put(cache, json.dumps(plan, ensure_ascii=False).encode())
+            plan = None
+    if plan is None:
+        plan = build_blueprint(ctx, rid, data, mode)
+        if plan is None:
+            return None
+        ctx.store.put(cache, json.dumps(plan, ensure_ascii=False).encode())
+    plan = apply_corrections(plan, read_corrections(ctx, sha, mode))
+    plan["file"] = {"id": fid, "name": name, "sha": sha}
     return plan
 
 
@@ -102,13 +195,23 @@ def describe(f: dict, lang: str) -> str:
             what = ("Diagramm" if de else "chart") + (f" ({r.get('chart_type')})" if r.get("chart_type") else "")
         else:
             what = "Bild" if de else "picture"
-        parts.append(f"{k}) {lab}: {what}")
+        req = r.get("requirement") or {}
+        extra = []
+        if req.get("must_cover"):
+            extra.append(("Abzudecken: " if de else "Cover: ") + ", ".join(req["must_cover"]))
+        if req.get("rules"):
+            extra.append(("PFLICHT: " if de else "OBLIGATORY: ") + "; ".join(req["rules"]))
+        if req.get("format"):
+            extra.append(("Form: " if de else "Form: ") + req["format"])
+        if r.get("room"):
+            extra.append((f"Platz: höchstens ca. {r['room']['chars']} Zeichen" if de else f"Room: at most about {r['room']['chars']} characters") + (f" in {r['room']['lines']} Zeilen" if de and r["room"]["lines"] > 1 else f" in {r['room']['lines']} lines" if r["room"]["lines"] > 1 else ""))
+        parts.append(f"{k}) [{r['id']}] {lab}: {what}" + (f" [{' | '.join(extra)}]" if extra else ""))
     if not parts:
         return ""
     head = ("FESTE FOLIE DER VORLAGE (Überschrift und Aufbau stehen fest, nur der Inhalt wird eingesetzt). Die Folie hat diese Stellen in dieser Reihenfolge: " if de
             else "FIXED TEMPLATE SLIDE (heading and structure are fixed, only the content is filled in). The slide has these places in this order: ")
-    tail = (" Schreibe zu JEDER Stelle genau einen passenden Block in dieser Reihenfolge (Text = bullets/bullets2, Tabelle = table mit genau diesen Spalten, Diagramm = chart) und wähle das passende Layout."
-            if de else " Write exactly one matching block for EACH place in this order (text = bullets/bullets2, table = table with exactly these columns, chart = chart) and choose the matching layout.")
+    tail = (" Schreibe zu JEDER Stelle genau einen passenden Block in dieser Reihenfolge (Text = bullets/bullets2, Tabelle = table mit genau diesen Spalten, Diagramm = chart) und wähle das passende Layout. Gib zusätzlich „fills“ mit dem Text jeder TEXT-Stelle unter ihrer Kennung in eckigen Klammern an."
+            if de else " Write exactly one matching block for EACH place in this order (text = bullets/bullets2, table = table with exactly these columns, chart = chart) and choose the matching layout. In addition give \"fills\" with the text of each TEXT place under its id in square brackets.")
     return head + "; ".join(parts) + "." + tail
 
 
@@ -129,6 +232,17 @@ def required_inputs(f: dict, lang: str) -> list[str]:
     return [x for x in dict.fromkeys(out) if x][:6]
 
 
+def _ask(r: dict) -> str:
+    """What a place asks for: its label and the prompt text of the template, without the brackets."""
+    prompt = re.sub(r"^[\[<{(]|[\]>})]$", "", (r.get("prompt") or "").strip()).strip()
+    lab = _clean(r.get("label", ""))
+    return f"{lab}: {prompt}" if lab and prompt else (lab or prompt)
+
+
+def _clean(label: str) -> str:
+    return (label or "").strip().rstrip(":：").strip()
+
+
 def frame_sections(plan: dict, lang: str) -> list[dict]:
     """The sections of the outline: one per frame with something to fill (the first summary, decision and sources frame belong to the slides the deck writes by itself)."""
     mode = plan.get("mode", "template")
@@ -136,6 +250,7 @@ def frame_sections(plan: dict, lang: str) -> list[dict]:
     taken: set[str] = set()
     keys: set[str] = set()
     out = []
+    heads = collections.Counter(slug(f["title"]) for f in plan["frames"] if f["title"] and f["role"] in fr_filled())
     for f in plan["frames"]:
         role = f["role"]
         if role in SYSTEM_ROLES and SYSTEM_ROLES[role] not in taken:
@@ -143,10 +258,15 @@ def frame_sections(plan: dict, lang: str) -> list[dict]:
             continue
         if role not in fr_filled():
             continue
-        title = f["title"] or next((r["label"] for r in f["regions"] if r.get("label")), "") or (f"Folie {f['n']}" if lang == "de" else f"Slide {f['n']}")
         labels = [r["label"] for r in f["regions"] if r.get("label")]
-        purpose = "; ".join(labels) if labels else next((re.sub(r"^[\[<{(]|[\]>})]$", "", r["prompt"]).strip() for r in f["regions"] if r.get("prompt")), "")
-        key = slug(title)  # the analysis finds a section's material by its words: the key carries the title, not just a number
+        short = " / ".join(_clean(x) for x in labels[:3])
+        dup = bool(f["title"]) and heads[slug(f["title"])] > 1
+        title = f["title"] or short or (f"Folie {f['n']}" if lang == "de" else f"Slide {f['n']}")
+        if dup and short:
+            title = f"{f['title']}: {short}"  # slides with the same heading ("Executive Summary", a copied placeholder title) are told apart by what they ask for
+        asks = [_ask(r) for r in f["regions"] if r["kind"] in ("text", "lead", "image")]
+        purpose = "; ".join(x for x in asks if x)
+        key = slug(short if dup and short else title)  # the analysis finds a section's material by its words: the key carries the title, not just a number
         if key in keys:
             key = f"{key[:34]}-{f['n']}"
         keys.add(key)
@@ -287,3 +407,48 @@ def order_positions(plan: list | None, rows: list) -> dict[str, float]:
     pos["_sources"] = sysf["_sources"] * 10 if "_sources" in sysf else 10**6 + 1
     pos["_changes"] = 10**6 + 2
     return pos
+
+
+def reading(plan: dict, lang: str) -> dict:
+    """What the page says about a report built on a template deck: counted and listed in code from the slides, so it always agrees with the structure shown beneath it."""
+    de = lang == "de"
+    fr = plan["frames"]
+    name = (plan.get("file") or {}).get("name", "")
+    mode = plan.get("mode", "template")
+    filled = [f for f in fr if f["role"] in fr_filled()]
+    fixed = [f for f in fr if f["role"] not in fr_filled() and f["role"] != "cover"]
+    cover = next((f for f in fr if f["role"] == "cover"), None)
+    def nm(f):
+        return f"{f['n']} ({f['title'] or ' / '.join(_clean(r['label']) for r in f['regions'] if r.get('label')) or f['role']})"
+    if de:
+        txt = (f"{'Die Vorlage' if mode == 'template' else 'Der letzte Bericht'} „{name}“ hat {len(fr)} Folien. Alle {len(fr)} Folien kommen in den neuen Bericht, in dieser Reihenfolge, mit ihrem Wortlaut, ihren Farben und Schriften. "
+               f"{len(filled)} davon erhalten Inhalt (Folie {', '.join(nm(f) for f in filled)}). "
+               + (f"Die Titelfolie (Folie {cover['n']}) erhält Titel und Untertitel. " if cover else "")
+               + (f"Unverändert bleiben: Folie {', '.join(nm(f) for f in fixed)}." if fixed else ""))
+    else:
+        txt = (f"{'The template' if mode == 'template' else 'The previous report'} “{name}” has {len(fr)} slides. All {len(fr)} slides go into the new report, in this order, with their wording, colours and fonts. "
+               f"{len(filled)} of them get content (slide {', '.join(nm(f) for f in filled)}). "
+               + (f"The cover (slide {cover['n']}) gets the title and subtitle. " if cover else "")
+               + (f"Kept as they are: slide {', '.join(nm(f) for f in fixed)}." if fixed else ""))
+    points = []
+    groups: dict[str, list[int]] = {}
+    for f in filled:
+        if f["title"]:
+            groups.setdefault(slug(f["title"]), []).append(f["n"])
+    for ns in groups.values():
+        if len(ns) > 1:
+            heading = next(f["title"] for f in filled if f["n"] == ns[0])
+            points.append((f"Die Folien {', '.join(map(str, ns))} haben dieselbe Überschrift („{heading}“). Ihre Abschnitte heißen nach dem, was die Folie abfragt." if de
+                           else f"Slides {', '.join(map(str, ns))} share the heading “{heading}”. Their sections are named after what each slide asks for."))
+    rd = plan.get("reading") or {}
+    if rd.get("disagreements"):
+        ns = sorted({d["n"] for d in rd["disagreements"]})
+        points.append((f"Die Prüfung am Bild hat die Folien {', '.join(map(str, ns))} anders gelesen als die Prüfung der Datei. Bitte diese Folien in der Übersicht ansehen." if de
+                       else f"The check on the picture read slides {', '.join(map(str, ns))} differently from the check on the file. Please look at these slides in the overview."))
+    if rd.get("fields"):
+        points.append((f"Felder in der Fußzeile der Vorlage: {', '.join(x['label'] + ' = ' + x['value'] for x in rd['fields'])}. Sie bleiben, wie sie sind, solange Sie keinen Wert eintragen." if de
+                       else f"Fields in the template's footer: {', '.join(x['label'] + ' = ' + x['value'] for x in rd['fields'])}. They stay as they are unless you enter a value."))
+    for f in filled:
+        if not f["regions"]:
+            points.append((f"Folie {f['n']} hat keine markierte Stelle zum Ausfüllen: der Inhalt steht unter der Überschrift." if de else f"Slide {f['n']} has no marked place to fill: the content goes below the heading."))
+    return {"reading": txt.strip(), "open_points": points}

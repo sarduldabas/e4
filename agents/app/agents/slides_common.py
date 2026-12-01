@@ -68,12 +68,20 @@ class Block(BaseModel):
     calc_ids: list[str] = Field(default_factory=list)
 
 
+class Fill(BaseModel):
+    """The text of ONE place of a template slide (its id, "r1", "r2" ... as listed in the instruction): what the writer wants to see in exactly that place."""
+    model_config = ConfigDict(extra="ignore")
+    place: str
+    items: list[dict] = Field(default_factory=list)  # {"text", "level", "emphasis", "claim_ids"}
+
+
 class SlideSpecOut(BaseModel):
     model_config = ConfigDict(extra="ignore")
     layout: str = ""  # may be left empty: the layout is then chosen from the blocks
     title: str
     blocks: list[Block] = Field(default_factory=list)
     notes: str = ""
+    fills: list[Fill] = Field(default_factory=list)  # template slides only: the text of each text place, by place id
 
 
 class Number(BaseModel):

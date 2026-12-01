@@ -167,7 +167,7 @@ def run_generate(ctx: Context, rid: str, prog: Progress, only: list[str] | None 
         if d:
             d.storyline = {"deck_title": story.get("deck_title"), "slides_per_section": per, "section_plans": story.get("section_plans", [])}
     prog.update("building file", steps - 1, steps, ("PowerPoint erstellen", "Building the PowerPoint file"))
-    build_deck_file(ctx, rid)
+    build_deck_file(ctx, rid, full_check=True)
     try:  # a picture the author chose must be on a slide, whatever the writer thought of it
         from . import pictures
         pictures.sync(ctx, rid, [w["key"] for w in work] or None)

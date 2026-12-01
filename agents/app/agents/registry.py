@@ -6,6 +6,7 @@ from .asset_analyst import AssetAnalyst
 from .asset_curator import AssetCurator
 from .brief import Brief
 from .core import BaseAgent
+from .deck_inspector import DeckInspector
 from .document_reader import DocumentReader
 from .edit_planner import EditPlanner
 from .evidence_extractor import EvidenceExtractor
@@ -19,14 +20,15 @@ from .source_planner import SourcePlanner
 from .source_screener import SourceScreener
 from .storyline_architect import StorylineArchitect
 from .template_analyst import TemplateAnalyst
+from .template_reader import TemplateReader
 from .verifier import Verifier
 from .picture_placer import PicturePlacer
 from .web_researcher import WebResearcher
 from .web_search import WebSearch
 
 AGENT_CLASSES: list[type[BaseAgent]] = [
-    Brief, TemplateAnalyst, DocumentReader, Interviewer, AnalysisPlanner, SourcePlanner, SourceScreener, WebSearch, WebResearcher, EvidenceExtractor,
-    AssetAnalyst, AssetCurator, SectionAnalyst, Verifier, RedTeam, StorylineArchitect, SlideWriter, SlideEditor, PicturePlacer, EditPlanner, FeedbackInterpreter,
+    Brief, TemplateAnalyst, TemplateReader, DocumentReader, Interviewer, AnalysisPlanner, SourcePlanner, SourceScreener, WebSearch, WebResearcher, EvidenceExtractor,
+    AssetAnalyst, AssetCurator, SectionAnalyst, Verifier, RedTeam, StorylineArchitect, SlideWriter, SlideEditor, PicturePlacer, EditPlanner, FeedbackInterpreter, DeckInspector,
 ]
 
 

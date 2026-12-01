@@ -23,7 +23,7 @@ from pptx.util import Emu
 
 from . import fit, frames, reference
 from .render_pptx import Deck, NS, _rgb
-from .spec import layouts, normalise
+from .spec import fills_valid, layouts, normalise
 
 A = NS["a"]
 P = "http://schemas.openxmlformats.org/presentationml/2006/main"
@@ -418,6 +418,16 @@ class FrameDeck(Deck):
             from .render_pptx import _frame, _run
             _run(_frame(tb).paragraphs[0], blk["caption"], size=11, color=self.c["muted"], font=self.font_b, cv=self.cv)
 
+    def _text_role(self, r: dict) -> str:
+        """What a text place is for, from its label and prompt: topic (one line naming the subject), decision (the recommendation) or body."""
+        t = f"{r.get('label', '')} {r.get('prompt', '')}".lower()
+        h = int(r["box"][3]) / max(1, int(self.prs.slide_height))
+        if re.search(r"recommend|empfehl|beschluss|resolution|decision|entscheid", t) and not re.search(r"\b(risk|risiko|cost|kosten)\b", t):
+            return "decision"
+        if re.search(r"\b(topic|thema|betreff|subject|title description|titelbeschreibung)\b", t) and h <= 0.12:
+            return "topic"
+        return "body"
+
     # ------------------------------------------------------------ planning: which content goes to which place
     def _plan_pages(self, f: dict, spec: dict, src) -> list[Page]:
         regs = f["regions"]
@@ -451,7 +461,35 @@ class FrameDeck(Deck):
             line = f"{b['title']}: {b['text']}" if b.get("title") else b["text"]
             post.append({"text": line, "level": 0, "emphasis": True, "claim_ids": b.get("claim_ids", [])})
         msg = spec.get("title", "") if spec.get("kind") != "title" else ""
-        if text_r:
+        roles = {r["id"]: self._text_role(r) for r in text_r}
+        fills = spec.get("fills") or {}
+        by_place = fills_valid(spec) and any(r["id"] in fills for r in text_r)
+        if by_place:
+            # the writer wrote the text of each place (by its id): it goes exactly there; a place it left out shows the marker, the bullets of the spec are the same texts again
+            packets = [list(map(dict, fills.get(r["id"], []))) for r in text_r]
+            pre, post = [], []
+        elif text_r and len(bullets) < len(text_r) and any(v in ("topic", "decision") for v in roles.values()):
+            # fewer groups of points than places and some places are named by the template ("Topic:", "Recommendation for a Resolution:"): the message goes to the topic, the conclusion to the
+            # recommendation, the points to the other places - not simply in the order of the slide
+            body = [r for r in text_r if roles[r["id"]] == "body"]
+            bp = [list(p) for p in packets]
+            dec = [{"text": b["text"], "level": 0, "emphasis": True, "claim_ids": b.get("claim_ids", [])} for b in callouts]  # the place is already headed "Recommendation ...": the text alone
+            has_dec = any(v == "decision" for v in roles.values())
+            if has_dec and not dec and bp and bp[-1] and (sum(len(p) for p in bp) >= 2 or not body):
+                dec = [bp[-1].pop()]
+            if not body:
+                dec = [i for p in bp for i in p] + dec
+                bp = []
+            while len(bp) > len(body) and body:
+                bp[len(body) - 1] += bp.pop(len(body))
+            while len(bp) < len(body):
+                bp.append([])
+            if pre and bp:
+                bp[0] = pre + bp[0]
+            it = iter(bp)
+            packets = [([{"text": msg, "level": 0, "claim_ids": []}] if msg else []) if roles[r["id"]] == "topic" else dec if roles[r["id"]] == "decision" else next(it, []) for r in text_r]
+            pre, post = [], []
+        elif text_r:
             while len(packets) > len(text_r):  # more groups of points than places: the rest continues in the last place
                 packets[len(text_r) - 1] += packets.pop(len(text_r))
             while len(packets) < len(text_r):

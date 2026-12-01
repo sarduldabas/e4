@@ -12,14 +12,14 @@ Three services. The front end only talks to the backend; the backend is the only
 |---|---|---|---|
 | `committee-report-assistant/` | Front end (React 18 + Vite) | 5173 (dev) / 8080 (Docker) | The three stages: Brief, Analysis, Report. **Demo** mode (built-in sample data) and **Live** mode (the real backend and agents, plus the Agent log tab) |
 | `backend/` | FastAPI | 8001 | Controls the front end: API, committees and reports storage, calls the agents, hides agent failures from the UI |
-| `agents/` | FastAPI | 8002 | The **21 agents** (Brief, reading, research, analysis, slides; stateless, JSON in / JSON out). Each runs on your model (Foundry) or on a built-in rules version |
+| `agents/` | FastAPI | 8002 | The **23 agents** (Brief, reading, research, analysis, slides; stateless, JSON in / JSON out). Each runs on your model (Foundry) or on a built-in rules version |
 
 The **orchestrator** (plain Python state machine and job runner) lives in the backend. Agents never call each other; the orchestrator
 calls them in order and keeps all state in the **case workspace** (database + files, see `backend/README.md`). The author does two things:
 write the **brief** (and approve the outline), then work in one **draft** where research, analysis and slides come together. There
 are no sign-offs: everything is saved as the author works, the saved draft is the final version, and downloading it is recorded.
 
-**Architecture and hosting options (PDF, for the team):** [docs/COE4_Architecture_and_Hosting_Options.pdf](docs/COE4_Architecture_and_Hosting_Options.pdf): how the app works today, the 21 agents, three ways to host it on Azure, and the company login (Cloud IDP). Rebuild it with `pip install reportlab && python docs/build_architecture_pdf.py`.
+**Architecture and hosting options (PDF, for the team):** [docs/COE4_Architecture_and_Hosting_Options.pdf](docs/COE4_Architecture_and_Hosting_Options.pdf): how the app works today, the 23 agents, three ways to host it on Azure, and the company login (Cloud IDP). Rebuild it with `pip install reportlab && python docs/build_architecture_pdf.py`.
 
 ## Run it
 
@@ -122,7 +122,7 @@ The request and response models are in `agents/app/schemas.py` and are copied to
 
 ## Status and open items
 
-- **Never run against a real Foundry model yet:** the model paths of the 21 agents (the new `picture-placer` included) (including the web search tool and the vision model) were tested with scripted answers only; the e2e run uses the rules fallback. First real run: set up `agents/.env` (see `agents/README.md`), check `http://localhost:8002/health/llm`, run `e2e/run_e2e.py`, and confirm in the Agent log tab that the agents ran in `llm` mode. A silent fallback to `rules` is the main risk.
+- **Never run against a real Foundry model yet:** the model paths of the 23 agents (the new `picture-placer`, `template-reader` and `deck-inspector` included) (including the web search tool and the vision model) were tested with scripted answers only; the e2e run uses the rules fallback. First real run: set up `agents/.env` (see `agents/README.md`), check `http://localhost:8002/health/llm`, run `e2e/run_e2e.py`, and confirm in the Agent log tab that the agents ran in `llm` mode. A silent fallback to `rules` is the main risk.
 - Speech input still uses the browser (Chrome sends audio to Google); replace with Azure Speech in the VW tenant before real data.
 - German wording needs a native-speaker review (VW terminology). The Demo language is not remembered between sessions.
 - Group UI colours and fonts: not applied yet; instructions in `committee-report-assistant/VW_BRANDING.md` (needs the design-system URLs).

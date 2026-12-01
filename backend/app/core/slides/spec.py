@@ -7,6 +7,7 @@ the renderers only draw. Numbers are checked against the ledger by `numbers_not_
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import re
 from functools import lru_cache
@@ -163,6 +164,37 @@ def _kpi_value(value: str, unit: str, label: str) -> tuple[str, str, str]:
     return value, unit, label[:100]
 
 
+PLACE = re.compile(r"r\d{1,2}")
+
+
+def blocks_sig(blocks: list[dict]) -> str:
+    """A fingerprint of the blocks of a slide: the per-place texts (`fills`) belong to exactly these blocks and are ignored as soon as somebody changes them."""
+    return hashlib.sha1(json.dumps(blocks, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
+
+
+def _fills(raw) -> dict[str, list[dict]]:
+    """The text of each place of a template slide, from the writer (list of {place, items}) or from a stored spec (dict): only valid place ids, only text items."""
+    if isinstance(raw, list):
+        raw = {x.get("place"): x.get("items") for x in raw if isinstance(x, dict)}
+    out: dict[str, list[dict]] = {}
+    for k, items in (raw or {}).items():
+        if not isinstance(k, str) or not PLACE.fullmatch(k):
+            continue
+        clean = []
+        for i in items or []:
+            t = _s(i.get("text") if isinstance(i, dict) else i, 400)
+            if t:
+                clean.append({"text": t, "level": 1 if isinstance(i, dict) and i.get("level") == 1 else 0, **({"emphasis": True} if isinstance(i, dict) and i.get("emphasis") else {}),
+                              "claim_ids": _ids(i.get("claim_ids")) if isinstance(i, dict) else []})
+        if clean:
+            out[k] = clean[:10]
+    return out
+
+
+def fills_valid(spec: dict) -> bool:
+    return bool(spec.get("fills")) and spec.get("fills_sig") == blocks_sig(spec.get("blocks") or [])
+
+
 def normalise(spec: dict, lang: str = "de") -> tuple[dict, list[str]]:
     """A valid slide from any input. Returns (spec, warnings); warnings name what was cut or does not fit."""
     L = layouts()
@@ -189,6 +221,9 @@ def normalise(spec: dict, lang: str = "de") -> tuple[dict, list[str]]:
            "evidence": [_s(x, 320) for x in (spec.get("evidence") or [])][:40]}
     if spec.get("kind") == "title":
         out.update({"layout": "title", "subtitle": _s(spec.get("subtitle"), 200), "blocks": []})
+    elif (fl := _fills(spec.get("fills"))):
+        out["fills"] = fl
+        out["fills_sig"] = spec.get("fills_sig") or blocks_sig(blocks)
     if (st := clean_slide_style(spec.get("style"))):
         out["style"] = st
     return out, warnings
@@ -242,6 +277,11 @@ def numbers_not_in(spec: dict, allowed: list[float]) -> list[str]:
                 continue
             if _is_bad([v], allowed):
                 bad.append(f"{v:g}")
+    for items in (spec.get("fills") or {}).values():
+        for i in items:
+            for v in parse_numbers(i["text"]):
+                if not (abs(v - round(v)) < 1e-9 and (1900 <= v <= 2100 or abs(v) <= 12)) and _is_bad([v], allowed):
+                    bad.append(f"{v:g}")
     return bad
 
 
@@ -285,7 +325,18 @@ def scrub(spec: dict, allowed: list[float], lang: str = "de") -> tuple[dict, lis
                 removed.append(f"{', '.join(bad)}: {b['type']}")
             else:
                 blocks.append(b)
-    return normalise({**spec, "layout": _layout_for(spec.get("layout"), blocks), "blocks": blocks})[0], removed
+    fills = {}
+    for k, items in (spec.get("fills") or {}).items():
+        keep = []
+        for it in items:
+            bad = _is_bad(parse_numbers(it["text"]), allowed)
+            (removed.append(f"{', '.join(bad)}: {it['text'][:50]}") if bad else keep.append(it))
+        if keep:
+            fills[k] = keep
+    base = {**spec, "layout": _layout_for(spec.get("layout"), blocks), "blocks": blocks, "fills": fills}
+    if fills_valid(spec):
+        base.pop("fills_sig", None)  # the texts belong to these blocks: they are signed again for the blocks that remain
+    return normalise(base)[0], removed
 
 
 def _layout_for(name: str | None, blocks: list[dict]) -> str | None:
@@ -311,6 +362,9 @@ def claim_ids_of(spec: dict) -> list[str]:
                 ids += i["claim_ids"]
         else:
             ids += b.get("claim_ids", [])
+    for items in (spec.get("fills") or {}).values():
+        for i in items:
+            ids += i.get("claim_ids", [])
     return list(dict.fromkeys(ids))
 
 

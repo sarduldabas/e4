@@ -421,3 +421,11 @@ select.lv-in { width: auto; height: 38px; padding-block: 0; }
 .st-sugg { margin-top: 14px; padding: 12px 14px; border: 1px dashed var(--line); border-radius: 12px; }
 .st-sugg-row { list-style: none; display: flex; align-items: flex-start; gap: 10px; margin-left: -18px; padding: 6px 0; }
 .st-sugg .st-list { list-style: none; padding-left: 18px; }
+
+/* exact view: the finished file drawn as pictures */
+.exact { display: flex; flex-direction: column; gap: 8px; align-items: center; width: 100%; }
+.exact-bar { display: flex; align-items: center; gap: 10px; }
+.exact-img { width: 100%; max-width: 960px; border: 1px solid var(--line, #d9dde3); border-radius: 6px; background: #fff; box-shadow: 0 1px 4px rgba(0, 0, 0, .08); transition: opacity .2s; }
+.exact-img.dim { opacity: .55; }
+.btn.quiet.on { background: var(--accent-soft, #e8f0fe); }
+ul.plain { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }

@@ -100,6 +100,46 @@ def title_shape(slide, H: int):
     return max(cands, key=lambda sh: (_font_pt(sh), -(sh.top or 0)))
 
 
+def layout_heading(slide, H: int) -> str:
+    """The heading a slide gets from its LAYOUT (a template often draws "Executive Summary" on the layout, the slide itself has no title): the biggest real text of the layout's upper part."""
+    best, key = "", None
+    for sh in slide.slide_layout.shapes:
+        t = _text(sh)
+        if not t or _ph(sh) in EDGE or sh.top is None or sh.top >= H * 0.25 or sh.shape_type == MSO_SHAPE_TYPE.GROUP:
+            continue
+        if _ph(sh) is not None and (is_prompt(t) or re.search(r"click to|klicken sie|master", t, re.I)):
+            continue  # the prompt of a placeholder, not a heading
+        if _words(t) > 9:
+            continue
+        k = (_font_pt(sh), -sh.top)
+        if key is None or k > key:
+            best, key = t, k
+    return best
+
+
+def heading(slide, H: int) -> tuple:
+    """(shape, text) of the heading: the slide's own title, else the layout's heading text (no shape on the slide), else the biggest text of the slide's upper part."""
+    t = slide.shapes.title
+    if t is not None and _text(t):
+        return t, _text(t)
+    lh = layout_heading(slide, H)
+    if lh:
+        return None, lh
+    sh = title_shape(slide, H)
+    return sh, (_text(sh) if sh is not None else "")
+
+
+def layout_prompt(sh) -> str:
+    """The prompt text a placeholder shows (kept on the layout when the slide's placeholder is empty)."""
+    try:
+        base = sh._base_placeholder
+        t = _text(base) if base is not None and _ph(base) not in EDGE else ""
+    except Exception:  # noqa: BLE001
+        return ""
+    return "" if re.search(r"click to|klicken sie|master (title|text)", t, re.I) else t
+
+
+IMAGE_WORDS = re.compile(r"\b(image|images|picture|photo|bild|bilder|foto|abbildung|grafik|visual(?:ization|isation)?|screenshot)\b", re.I)
 def _hidden(slide) -> bool:
     return slide._element.get("show") == "0"
 
@@ -110,9 +150,30 @@ def _is_deco(sh, W: int, H: int) -> bool:
     return w >= W * 0.9 and h >= H * 0.8
 
 
+def _first_line(sh) -> str:
+    for p in sh.text_frame.paragraphs:
+        t = " ".join(p.text.split())
+        if t:
+            return t
+    return ""
+
+
 def _label_for(box: list[int], statics: list, W: int, H: int):
-    """The sub-heading of a region: the short fixed text right above it (or right at its left)."""
+    """The sub-heading of a region: the first line of the box that surrounds it ("Situation/Options:" with the place to write inside), else the short fixed text right above it (or right at its left)."""
     x, y, w, h = box
+    slack_x, slack_y = W * 0.012, H * 0.012
+    inside, best_d = None, None
+    for sh in statics:
+        t = _first_line(sh) if getattr(sh, "has_text_frame", False) and sh.has_text_frame else ""
+        if not t or _words(t) > 9 or sh.top is None or sh.width is None:
+            continue
+        sx, sy, sw, shh = _box(sh)
+        if sx <= x + slack_x and sy <= y + slack_y and sx + sw >= x + w - slack_x and sy + shh >= y + h - slack_y and (sw * shh) < W * H * 0.9:
+            area = sw * shh  # the smallest box that holds the place
+            if best_d is None or area < best_d:
+                inside, best_d = sh, area
+    if inside is not None:
+        return inside
     best, best_d = None, None
     for sh in statics:
         t = _text(sh)
@@ -154,8 +215,7 @@ def _free_area(slide, title, regions_shapes: set, W: int, H: int) -> list[int]:
 def _classify(slide, idx: int, n: int, ctx: dict, mode: str) -> dict:
     W, H = ctx["W"], ctx["H"]
     layout_name = slide.slide_layout.name or ""
-    title = title_shape(slide, H)
-    ttext = _text(title) if title is not None else ""
+    title, ttext = heading(slide, H)
     hidden = _hidden(slide)
     shapes = list(slide.shapes)
     regions: list[dict] = []
@@ -164,7 +224,7 @@ def _classify(slide, idx: int, n: int, ctx: dict, mode: str) -> dict:
     statics = []
 
     def add_region(sh, kind: str, prompt: str = "", placeholder: bool = False):
-        regions.append({"id": "", "kind": kind, "shape": int(sh.shape_id), "box": _box(sh), "label": "", "label_shape": None, "prompt": prompt[:160], "placeholder": placeholder})
+        regions.append({"id": "", "kind": kind, "shape": int(sh.shape_id), "box": _box(sh), "label": "", "label_shape": None, "prompt": prompt[:700], "placeholder": placeholder})
         region_ids.add(int(sh.shape_id))
 
     tid = int(title.shape_id) if title is not None else None
@@ -199,7 +259,8 @@ def _classify(slide, idx: int, n: int, ctx: dict, mode: str) -> dict:
         txt = _text(sh)
         if t in BODIES:
             if is_prompt(txt) or mode == "previous":
-                add_region(sh, "text", txt, placeholder=True)
+                prompt = txt or layout_prompt(sh)
+                add_region(sh, "image" if (not txt and IMAGE_WORDS.search(prompt)) else "text", prompt, placeholder=True)
             else:
                 statics.append(sh)
             continue
@@ -238,7 +299,7 @@ def _classify(slide, idx: int, n: int, ctx: dict, mode: str) -> dict:
         r["id"] = f"r{k}"
         lab = _label_for(r["box"], [s for s in statics if id(s) not in labelled], W, H)
         if lab is not None:
-            r["label"], r["label_shape"] = _text(lab), int(lab.shape_id)
+            r["label"], r["label_shape"] = (_first_line(lab) if _words(_text(lab)) > 9 or "\n" in lab.text_frame.text.strip() else _text(lab)), int(lab.shape_id)
             labelled.add(id(lab))
         if r["kind"] == "table":
             sh = next(s for s in shapes if int(s.shape_id) == r["shape"])

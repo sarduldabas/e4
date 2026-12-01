@@ -8,6 +8,7 @@ from datetime import datetime
 from ..core.parsers import SUPPORTED, kind_of
 from ..core.storage import safe_name, sha256
 from ..models import now, AgentRun, Asset, Calculation, Claim, Deck, Event, Evidence, FileRow, Flag, Job, Report, SectionDraft, Slide, Source
+from . import frameplan
 from . import slides as slides_service
 from . import analyse, collect, feedback, generate, outline as outline_svc, versions
 from .ctx import (Blocked, Context, NotFound, StateError, calc_payload, claim_payload, current_claims, draft_of, get_report, log_event, open_blockers, outline,
@@ -194,6 +195,9 @@ class Orchestrator:
     # ------------------------------------------------------------------ checkpoint 1: outline
     def propose_outline(self, rid: str, instructions: str | None = None) -> dict:
         return outline_svc.propose_outline(self.ctx, rid, instructions)
+
+    def not_a_place(self, rid: str, n: int, shape: int) -> dict:
+        return frameplan.not_a_place(self.ctx, rid, n, shape)
 
     def outline_info(self, rid: str) -> dict:
         return outline_svc.outline_info(self.ctx, rid)
@@ -448,6 +452,16 @@ class Orchestrator:
             log_event(s, rid, "reordered", order=section_order)
         generate.build_deck_file(self.ctx, rid)
         return section_order
+
+    def deck_preview(self, rid: str) -> dict:
+        with self.ctx.db.session() as s:
+            get_report(s, rid)
+            if not s.query(Deck).filter_by(report_id=rid, version_no=get_report(s, rid).version_no).first():
+                raise NotFound("no deck yet")
+        return slides_service.deck_preview(self.ctx, rid)
+
+    def deck_preview_page(self, rid: str, digest: str, n: int) -> bytes:
+        return slides_service.deck_preview_page(self.ctx, rid, digest, n)
 
     def deck_file(self, rid: str) -> tuple[str, bytes]:
         """The PowerPoint file is built from the slides as they are now (short sections share a page, see core/slides/pack.py)."""

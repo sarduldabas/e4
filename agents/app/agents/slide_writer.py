@@ -1,6 +1,8 @@
 """Agent: slide-writer. Turns the approved claims of one section into finished slide specs (layout, action title, key figures, chart, table, bullets)."""
 from __future__ import annotations
 
+import re
+
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -121,6 +123,10 @@ For each slide ("storyline.slides" slides; fewer only if the content is thin) re
   and goes only where the instruction says), give one block per place in the order listed (a text place -> one bullets block, a table place -> a table block with exactly the listed column headers, a chart
   place -> a chart block, a picture place -> an image block), choose the layout that has those blocks, and leave out any element the template has no place for (key figures, callouts) unless it is needed for the message:
   then put it in the last bullets block. If a place cannot be filled from the claims, leave that block out; never invent content for it.
+- PLACES BY ID: if the instruction names the places with ids ("[r1]", "[r2]" ...), ALSO return "fills": for each TEXT place one {{"place": "r1", "items": [{{"text": "...", "claim_ids": [...]}}]}} with the text that belongs exactly in
+  that place: what the template asks there ("asks"), covering the points it lists ("Cover") and obeying its obligations ("OBLIGATORY": if there is nothing to report, say so in one item, from the claims or the open points),
+  in its form ("Form"), and short enough for its room ("Room": characters). A place named "Topic" gets the one-line message, a place named "Recommendation" the conclusion. Never repeat the same sentence in two places.
+  Tables, charts and pictures stay blocks. The blocks of the slide (key figures are not needed) still carry the same bullets as before.
 If "instruction" is given, revise "previous_slides" accordingly. If "issues" are given, fix exactly those (a number not found in the ledger must be removed or replaced by one from "numbers").
 {LAYOUT_HELP}
 {BLOCK_HELP}"""
@@ -176,8 +182,14 @@ If "instruction" is given, revise "previous_slides" accordingly. If "issues" are
         for sl in out.slides:
             blocks = check_blocks(sl.blocks, sl.layout, claim_ids=claim_ids, calc_ids=calc_ids, assets=assets - used)  # a picture appears once
             used |= {b.asset_id for b in blocks if b.type == "image"}
+            fills = []
+            for fl in sl.fills:
+                items = [{"text": clip(str(i.get("text") or ""), 400), "level": 1 if i.get("level") == 1 else 0, **({"emphasis": True} if i.get("emphasis") else {}),
+                          "claim_ids": [c for c in (i.get("claim_ids") or []) if c in claim_ids]} for i in fl.items if str(i.get("text") or "").strip()][:10]
+                if re.fullmatch(r"r\d{1,2}", fl.place or "") and items:
+                    fills.append(fl.model_copy(update={"items": items}))
             if blocks:
-                slides.append(sl.model_copy(update={"blocks": blocks, "title": clip(sl.title, 150) or s.title, "notes": clip(sl.notes, 1800)}))
+                slides.append(sl.model_copy(update={"blocks": blocks, "title": clip(sl.title, 150) or s.title, "notes": clip(sl.notes, 1800), "fills": fills}))
         if not slides and s.claims:
             return self.rules(inp)
         return SlideWriterOutput(slides=slides[:5])

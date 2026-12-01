@@ -121,7 +121,7 @@ def d_current():
     xs = [i * (bw + gap) for i in range(5)]
     items = [("You", ["Web browser"], colors.white, LINE), ("Front end", ["React web page", "port 5173"], SKY, BLUE),
              ("Backend", ["FastAPI, port 8001", "workflow, files, slides, PowerPoint"], SKY, BLUE),
-             ("Agents service", ["FastAPI, port 8002", "21 agents with their prompts"], SKY, BLUE), ("Azure Foundry", ["language and vision models, web search"], GREENBG, GREEN)]
+             ("Agents service", ["FastAPI, port 8002", "23 agents with their prompts"], SKY, BLUE), ("Azure Foundry", ["language and vision models, web search"], GREENBG, GREEN)]
     for x, (t, ls, f, s) in zip(xs, items): box(d, x, y, bw, h, t, ls, fill=f, stroke=s)
     for i, lab in enumerate(["HTTPS", "REST", "REST", "HTTPS"]):
         arrow(d, xs[i] + bw + 1, y + h / 2, xs[i + 1] - 1, y + h / 2, lab, both=True, loff=(0, 4))
@@ -142,10 +142,10 @@ def d_flow():
     d = Drawing(W, 188)
     n, bw = 5, 88
     gap = (W - n * bw) / (n - 1)
-    ph = [("1  Brief and structure", ["brief", "template-analyst", "interviewer"], "You: check the structure"),
+    ph = [("1  Brief and structure", ["brief", "template-analyst", "template-reader", "interviewer"], "You: check the structure"),
           ("2  Collect", ["document-reader", "analysis-planner", "source-planner", "source-screener", "web-search", "web-researcher", "evidence-extractor", "asset-analyst", "asset-curator"], "You: add material"),
           ("3  Analyse", ["section-analyst", "verifier", "red-team"], "You: review findings and flags"),
-          ("4  Build slides", ["storyline-architect", "slide-writer"], "automatic"),
+          ("4  Build slides", ["storyline-architect", "slide-writer", "deck-inspector"], "automatic"),
           ("5  Refine and export", ["edit-planner", "slide-editor", "picture-placer", "feedback-interpreter"], "You: Ask AI, versions, download")]
     top, h, step = 186, 184, 13.5
     for i, (t, ags, you) in enumerate(ph):
@@ -281,7 +281,7 @@ def build():
     s += [table([["Part", "What it is", "What it does"],
                  ["Front end", "React web page (Vite), port 5173", "Everything the author sees: brief, structure, collecting, draft with slide preview, Ask AI, versions, agent log. German and English."],
                  ["Backend", "Python FastAPI, port 8001", "The workflow: it runs the stages in order, keeps the data, reads documents (Word, PowerPoint, Excel, PDF, images), builds the slides and the PowerPoint file, records every step in a log."],
-                 ["Agents service", "Python FastAPI, port 8002", "Holds the 21 agents. Each agent is one job with its own instructions and a fixed answer format. It calls the models in Azure Foundry. Stores nothing."],
+                 ["Agents service", "Python FastAPI, port 8002", "Holds the 23 agents. Each agent is one job with its own instructions and a fixed answer format. It calls the models in Azure Foundry. Stores nothing."],
                  ["Azure Foundry", "Microsoft cloud service", "The language and vision models, and the web search tool. Reached with your Azure account (Entra ID); no key is stored."],
                  ["Data", "SQLite file + a folder", "Reports, claims with their quotes, calculations, slides, versions, log. Uploaded files, extracted pictures and generated PowerPoint files."]],
                 [0.15, 0.27, 0.58])]
@@ -306,10 +306,11 @@ def build():
                  ["5  Refine and export", "Ask AI changes a slide, a section or the whole deck from plain words (text, depth, colours, tables, pictures) and can be undone. \"Start new version\" keeps the earlier PowerPoint. The author downloads the .pptx."]],
                 [0.19, 0.81]),
           Spacer(1, 5), P("Every change and decision is recorded in a log (the Agent log page), so it can be shown later how a number or a slide came about.", SMALL)]
-    s += [PageBreak(), H("4  The 21 agents", H1)]
+    s += [PageBreak(), H("4  The 23 agents", H1)]
     rows = [["Agent", "Size", "What it does"],
             ["brief", "small", "Scores the brief, says what is missing, asks up to three optional questions."],
             ["template-analyst", "strong", "Works out the report structure from a template, an earlier report, both, or the topic."],
+            ["template-reader", "vision", "Looks at each slide of the PowerPoint template: heading, labels, places to write, fixed text, instructions, and what each place asks for."],
             ["interviewer", "strong", "Captures what the author says, judges what is missing per section, asks the next question."],
             ["document-reader", "vision", "Reads scans, photos, charts and screenshots; returns text, tables and a description."],
             ["analysis-planner", "strong", "Frames the case before research: type of decision, core question, options, criteria."],
@@ -324,7 +325,8 @@ def build():
             ["verifier", "strong", "Checks each claim against the quotes and calculations it cites; flags unsupported numbers."],
             ["red-team", "strong", "Reads the whole draft like a sceptical committee member: hard questions, gaps, contradictions."],
             ["storyline-architect", "strong", "Plans the opening of the deck: answer first, key figures, decision slide, slides per section."],
-            ["slide-writer", "strong", "Turns approved claims into slides: title, figures, chart, table, bullets, speaker notes."],
+            ["slide-writer", "strong", "Turns approved claims into slides: title, figures, chart, table, bullets, speaker notes; for a template slide also the text of each place."],
+            ["deck-inspector", "vision", "Looks at the finished deck next to the template and reports what is wrong: cut-off text, overlaps, a prompt left behind, an empty place."],
             ["edit-planner", "standard", "Turns an Ask AI request into concrete steps: rewrite, add or delete slides, colours, fonts."],
             ["slide-editor", "strong", "Carries out one instruction on one slide without leaving the evidence."],
             ["picture-placer", "vision", "Decides where a picture the author chose goes: slide, layout, crop, caption."],

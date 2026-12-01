@@ -182,3 +182,54 @@ def test_only_a_previous_report_gives_its_slides_as_the_structure_and_the_templa
     c2, rid2, base2 = _report(make_client, tmp_path / "b", [("Vorlage.pptx", TPL, "template"), ("Bericht2025.pptx", previous, "prior_report")])
     both = c2.post(f"{base2}/outline/propose").json()
     assert both["info"]["frame_source"] == "template" and both["info"]["mode"] == "both" and [s["title"] for s in both["sections"]] == CONTENT
+
+
+# ------------------------------------------------------------------------------------------------ a template built like the committee's own (heading on the layout, boxes with labels, empty placeholders)
+from app.services import frameplan  # noqa: E402
+
+from .cto_template import make_cto_template  # noqa: E402
+
+CTO = make_cto_template()
+
+
+def test_a_template_with_the_heading_on_the_layout_and_empty_placeholders_in_labelled_boxes_is_read_correctly():
+    plan = frames.analyse(CTO)
+    f = plan["frames"]
+    assert [x["role"] for x in f] == ["cover", "summary", "summary", "content", "content"]
+    assert f[1]["title"] == "Executive Summary" and f[1]["title_shape"] is None  # the heading is drawn by the layout
+    assert [r["label"] for r in f[1]["regions"]] == ["Topic:", "Situation/Options:", "Recommendation for a Resolution:"]  # the first line of the box around each place
+    assert f[1]["regions"][1]["prompt"] == "[Describe the situation and its origin/cause]"  # the prompt text lives on the layout
+    assert [r["kind"] for r in f[2]["regions"]] == ["text", "text", "image", "text"] and f[2]["regions"][2]["label"] == "Image:"
+    assert [r["label"] for r in f[3]["regions"]] == ["Risk Assessment:"] and [r["label"] for r in f[4]["regions"]] == ["Cost Situation:", "Scheduling Situation:"]
+
+
+def test_sections_of_slides_with_the_same_heading_are_named_after_what_they_ask_for_and_the_page_text_is_true_to_the_template():
+    plan = frames.analyse(CTO)
+    plan["file"] = {"id": "f", "name": "Template CTO_English.pptx"}
+    secs = frameplan.frame_sections(plan, "en")
+    assert [s["frame"]["n"] for s in secs] == [3, 4, 5]  # slide 2 is the summary the deck writes itself
+    assert [s["title"] for s in secs] == ["Executive Summary: Topic / Situation/Options / Image", "Managementzusammenfassung: Risk Assessment", "Managementzusammenfassung: Cost Situation / Scheduling Situation"]
+    assert len({s["key"] for s in secs}) == 3 and "risk" in secs[1]["key"] and "cost" in secs[2]["key"]  # the analysis finds material by these words
+    assert "overarching risk" in secs[1]["purpose"] and "Estimate which/how many costs" in secs[2]["purpose"]
+    said = frameplan.reading(plan, "en")
+    assert "5 slides" in said["reading"] and "Template CTO_English.pptx" in said["reading"] and any("share the heading" in p for p in said["open_points"])
+
+
+def test_the_summary_fills_topic_with_its_message_the_recommendation_with_its_conclusion_and_the_situation_with_the_points():
+    g = {2: [SP({"layout": "exec-summary", "kind": "summary", "title": "Dual Sourcing senkt das Ausfallrisiko um 80 %", "blocks": [
+            {"slot": "bullets", "type": "bullets", "items": [CL("Single Source bei Chip X"), CL("Zwei Ausfälle 2025")]},
+            {"slot": "callout", "type": "callout", "title": "Empfehlung", "text": "Dual Sourcing freigeben", "tone": "decision", "claim_ids": ["c1"]}]})],
+         4: [SP({"layout": "bullets", "title": "Risiko", "blocks": [{"slot": "bullets", "type": "bullets", "items": [CL("Lieferant fällt aus")]}]})]}
+    out = build_frames_pptx(CTO, g, cover=SP({"kind": "title", "title": "Chip-Versorgung", "subtitle": "CTO"}), lang="de")
+    assert check_frames(CTO, out) == []
+    prs = Presentation(io.BytesIO(out))
+    assert len(prs.slides) >= 5
+    s2 = prs.slides[1]
+    by = {int(sh.shape_id): sh.text_frame.text for sh in s2.shapes if sh.has_text_frame}
+    texts_of_s2 = list(by.values())
+    assert any("Dual Sourcing senkt das Ausfallrisiko" in t for t in texts_of_s2)  # topic
+    sit = next(t for t in texts_of_s2 if "Single Source bei Chip X" in t)
+    assert "Zwei Ausfälle 2025" in sit and "Dual Sourcing freigeben" not in sit  # the situation holds the points, not the recommendation
+    assert any(t.strip() == "Dual Sourcing freigeben" for t in texts_of_s2)  # the recommendation holds the conclusion, without repeating the label
+    assert any("Topic:" in t for t in texts_of_s2) and any("Recommendation for a Resolution:" in t for t in texts_of_s2)  # the template's own labels are still there
+    assert any("Executive Summary" in sh.text_frame.text for sh in prs.slides[1].slide_layout.shapes if sh.has_text_frame)

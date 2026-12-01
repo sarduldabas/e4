@@ -156,7 +156,10 @@ def _propose_outline(ctx: Context, rid: str, instructions: str | None = None) ->
         if fplan:
             extra = {"structure": "frames", "frame_source": fplan.get("mode"), "frame_file": (fplan.get("file") or {}).get("name"), "frames": frameplan.overview(fplan, r.lang),
                      "suggestions": suggestions, "extras": (r.outline_info or {}).get("extras", {})}
-        r.outline_info = {**extra, "order_by_author": keep_author_order, "wishes_used": r.outline_notes, "mode": _mode_of(refs), "reading": out.get("reading", ""), "dropped": out.get("dropped", []), "open_points": out.get("open_points", []), "notes": out.get("notes"),
+        said = {"reading": out.get("reading", ""), "dropped": out.get("dropped", []), "open_points": out.get("open_points", [])}
+        if fplan:  # the analyst's reading described a structure it chose itself: with a template deck the page says what is true of the template
+            said = {**frameplan.reading(fplan, r.lang), "dropped": []}
+        r.outline_info = {**extra, "order_by_author": keep_author_order, "wishes_used": r.outline_notes, "mode": _mode_of(refs), "reading": said["reading"], "dropped": said["dropped"], "open_points": said["open_points"], "notes": out.get("notes"),
                           "agent_mode": env.get("mode"), "references": [{"role": x["role"], "name": x["name"], "kind": x.get("kind", ""), "fill": x.get("fill", ""), "units": x.get("unit_count", 0),
                                                                            "warnings": x.get("warnings", [])} for x in refs]}
         set_state(s, r, "OUTLINE_REVIEW")

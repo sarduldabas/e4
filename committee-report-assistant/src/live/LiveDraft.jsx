@@ -2,7 +2,7 @@
 // on the slide itself or changed by asking AI (one slide, one section or the whole deck), and everything is saved as you go. There is no approval step:
 // the saved draft is the final version, and downloading it is recorded.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ArrowLeft, Check, ChevronLeft, ChevronRight, Download, FileText, Globe, Info, Layers, Loader2, Lock, Plus, Send, Sparkles, Trash2, Undo2, UserRound, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, ChevronLeft, ChevronRight, Download, Eye, FileText, Globe, Info, Layers, Loader2, Lock, Plus, Send, Sparkles, Trash2, Undo2, UserRound, X } from 'lucide-react';
 import { t } from '../i18n.js';
 import { api, saveBlob } from './client.js';
 import { Empty, errText, Spin, useAction } from './kit.jsx';
@@ -11,6 +11,50 @@ import AskAI, { useThread } from '../components/AskAI.jsx';
 import { ImageLibrary, ResearchPlan, Running, Sources } from './LiveMaterial.jsx';
 import { AddMaterial } from './LiveAddMaterial.jsx';
 import SlideCanvas from './SlideCanvas.jsx';
+
+// ------------------------------------------------------------------------------------------ the exact view (the finished file as pictures) and the check of the file against the template
+function ExactView({ rid, deck, idx, toast }) {
+  const [pv, setPv] = useState(null);
+  const [busy, setBusy] = useState(true);
+  const [page, setPage] = useState(idx + 1);
+  const stamp = useRef(0);
+  useEffect(() => {
+    const me = ++stamp.current;
+    setBusy(true);
+    const timer = setTimeout(async () => {
+      try { const r = await api.deckPreview(rid); if (me === stamp.current) { setPv(r); setBusy(false); } } catch (e) { if (me === stamp.current) { setPv({ available: false }); setBusy(false); toast(errText(e), 'warn'); } }
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [rid, deck]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (pv?.pages === deck.slides.length) setPage(idx + 1); }, [idx, pv?.pages, deck.slides.length]);
+  if (pv && !pv.available) return <p className="canvas-hint"><Info size={13} /> {t('The exact view cannot be made on this server. The preview shows the content only.')}</p>;
+  const n = pv?.pages || 0;
+  const p = Math.min(Math.max(page, 1), Math.max(n, 1));
+  return (
+    <div className="exact">
+      <div className="exact-bar">
+        <button className="iconbtn" disabled={p <= 1} onClick={() => setPage(p - 1)} aria-label={t('Previous slide')}><ChevronLeft size={16} /></button>
+        <span className="small muted">{t('Page {n} of {total} of the file', { n: p, total: n || '…' })}</span>
+        <button className="iconbtn" disabled={p >= n} onClick={() => setPage(p + 1)} aria-label={t('Next slide')}><ChevronRight size={16} /></button>
+        {busy && <span className="small muted"><Spin size={12} /> {t('Drawing the file…')}</span>}
+      </div>
+      {pv?.digest && n > 0 && <img className={`exact-img${busy ? ' dim' : ''}`} src={api.previewUrl(rid, pv.digest, p)} alt={t('Page {n} of {total} of the file', { n: p, total: n })} />}
+      <p className="canvas-hint"><Info size={13} /> {t('Close view of the finished file, drawn on the server. PowerPoint itself may differ slightly in fonts and spacing.')}</p>
+    </div>
+  );
+}
+
+function TemplateCheck({ check, onJump }) {
+  if (!check) return null;
+  const issues = check.issues || [];
+  return (
+    <section className="card pad">
+      <div className="card-head"><h2>{t('Check against your template')}</h2><span className={`pill ${issues.length ? 'warn' : 'good'}`}>{issues.length ? t('{n} to look at', { n: issues.length }) : t('All clear')}</span></div>
+      {issues.length === 0 ? <p className="muted small">{t('The file keeps every slide of your template and nothing outside the places was changed.')}</p>
+        : <ul className="plain">{issues.slice(0, 8).map((x, i) => <li key={i} className="small">{x.slide ? <button className="textlink" onClick={() => onJump?.(x.slide)}>{t('Slide {n}', { n: x.slide })}</button> : null} {x.message}</li>)}</ul>}
+    </section>
+  );
+}
 
 const isSystem = (s) => s.section_key.startsWith('_');
 
@@ -97,6 +141,7 @@ function Editor({ rid, c, reload, layouts, lang, toast }) {
   const [dismissed, setDismissed] = useState(null);
   const [why, setWhy] = useState(false);
   const [busy, run] = useAction(toast);
+  const [exact, setExact] = useState(false);
   const [thread, addMsg, updateMsg] = useThread();
   const drag = useRef(null);
   const pendingAsk = useRef(null);
@@ -219,16 +264,19 @@ function Editor({ rid, c, reload, layouts, lang, toast }) {
             <button className="btn quiet sm" onClick={() => setDrawer('sources')}><Layers size={14} /> {t('Material')}</button>
             <button className="btn quiet sm" onClick={() => setDrawer('add')}><Plus size={14} /> {t('Add material')}</button>
             <span className="grow" />
+            {deck.template_mode && <button className={`btn quiet sm${exact ? ' on' : ''}`} aria-pressed={exact} onClick={() => setExact(!exact)}><Eye size={14} /> {exact ? t('Edit view') : t('Exact view')}</button>}
             <button className="iconbtn" disabled={idx <= 0} onClick={() => setSel(deck.slides[idx - 1].id)} aria-label={t('Previous slide')}><ChevronLeft size={18} /></button>
             <span className="small muted">{t('Slide {n} of {total}', { n: idx + 1, total: deck.slides.length })}</span>
             <button className="iconbtn" disabled={idx >= deck.slides.length - 1} onClick={() => setSel(deck.slides[idx + 1].id)} aria-label={t('Next slide')}><ChevronRight size={18} /></button>
           </div>
           <div className="canvas">
-            <div className={`lv-slide${editable && !slide.locked ? ' editable' : ''}`}>
-              <SlideCanvas key={slide.id} spec={slide.spec} tview={slide.tview} layouts={layouts} theme={theme} page={idx + 1} lang={lang} rid={rid} onChange={editable && !slide.locked ? edit : undefined} />
-            </div>
+            {exact && deck.template_mode ? <ExactView rid={rid} deck={deck} idx={idx} toast={toast} /> : (
+              <div className={`lv-slide${editable && !slide.locked ? ' editable' : ''}`}>
+                <SlideCanvas key={slide.id} spec={slide.spec} tview={slide.tview} layouts={layouts} theme={theme} page={idx + 1} lang={lang} rid={rid} onChange={editable && !slide.locked ? edit : undefined} />
+              </div>
+            )}
           </div>
-          {deck.template_mode && <p className="canvas-hint"><Lock size={13} /> {t('The preview shows the content only. The PowerPoint file you download keeps every slide of your template exactly: wording, colours, fonts and order.')}</p>}
+          {deck.template_mode && !exact && <p className="canvas-hint"><Lock size={13} /> {t('The preview shows the content only. The PowerPoint file you download keeps every slide of your template exactly: wording, colours, fonts and order.')}</p>}
           <p className="canvas-hint"><Info size={13} /> {slide.locked ? t('This slide is generated from the others and cannot be edited.') : editable ? t('Click any text on the slide to edit it.') : t('The draft is being updated; editing is back in a moment.')}</p>
           {res?.warnings?.map((n, i) => <p key={i} className="canvas-hint"><AlertTriangle size={13} /> {n}</p>)}
           {sources.length > 0 && (
@@ -257,6 +305,7 @@ function Editor({ rid, c, reload, layouts, lang, toast }) {
             <div className="card-head"><h2>{t('Checks')}</h2><span className={`pill ${attn.length ? 'warn' : 'good'}`}>{attn.length ? t('{n} to look at', { n: attn.length }) : t('All clear')}</span></div>
             <Checks items={attn} rid={rid} toast={toast} reload={reload} load={load} onJump={jump} />
           </section>
+          {deck.template_mode && <TemplateCheck check={deck.template_check} onJump={(n) => { const sl = deck.slides[n - 1]; if (sl) setSel(sl.id); }} />}
 
           <section className="card pad">
             <h2>{t('Speaker notes')} <span className="muted small">· {t('slide {n}', { n: idx + 1 })}</span></h2>

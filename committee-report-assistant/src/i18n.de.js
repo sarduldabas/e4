@@ -1,6 +1,14 @@
 // German dictionary. Keys are the English UI strings; a missing key falls back to English.
 // Formal register (Sie). Keep {tokens}, %QC% and {n} citation markers exactly as in the key.
 export default {
+  "Exact view": "Originalansicht",
+  "Edit view": "Bearbeitungsansicht",
+  "Drawing the file…": "Datei wird gezeichnet …",
+  "Page {n} of {total} of the file": "Seite {n} von {total} der Datei",
+  "The exact view cannot be made on this server. The preview shows the content only.": "Die Originalansicht kann auf diesem Server nicht erzeugt werden. Die Vorschau zeigt nur den Inhalt.",
+  "Close view of the finished file, drawn on the server. PowerPoint itself may differ slightly in fonts and spacing.": "Nahe Ansicht der fertigen Datei, auf dem Server gezeichnet. PowerPoint selbst kann bei Schriften und Abständen leicht abweichen.",
+  "Check against your template": "Prüfung gegen Ihre Vorlage",
+  "The file keeps every slide of your template and nothing outside the places was changed.": "Die Datei enthält jede Folie Ihrer Vorlage; außerhalb der Stellen wurde nichts verändert.",
  "The preview shows the content only. The PowerPoint file you download keeps every slide of your template exactly: wording, colours, fonts and order.": "Die Vorschau zeigt nur den Inhalt. Die heruntergeladene PowerPoint-Datei behält jede Folie Ihrer Vorlage exakt bei: Wortlaut, Farben, Schriften und Reihenfolge.",
  "Your template is final: every slide of it stays in the report, in this order, with its own wording, colours and fonts. The sections below are its slides that get content. You can add your own sections and comments.": "Ihre Vorlage ist verbindlich: Jede ihrer Folien bleibt in dieser Reihenfolge mit eigenem Wortlaut, eigenen Farben und Schriften im Bericht. Die Abschnitte unten sind die Folien der Vorlage, die Inhalt erhalten. Sie können eigene Abschnitte und Kommentare ergänzen.",
  "Your previous report is the template: its slides, order and look are taken over. The sections below are its slides that get new content; headings follow the new messages. You can add your own sections and comments.": "Ihr letzter Bericht dient als Vorlage: Folien, Reihenfolge und Aussehen werden übernommen. Die Abschnitte unten sind seine Folien, die neuen Inhalt erhalten; die Überschriften folgen den neuen Aussagen. Sie können eigene Abschnitte und Kommentare ergänzen.",

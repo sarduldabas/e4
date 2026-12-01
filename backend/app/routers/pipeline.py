@@ -133,6 +133,16 @@ def propose(rid: str, request: Request, body: ProposeIn | None = None):
     return orch(request).propose_outline(rid, body.instructions if body else None)
 
 
+class NotAPlaceIn(BaseModel):
+    slide: int
+    shape: int
+
+
+@router.post("/outline/not-a-place", summary="The author says a box of the template is not a place to write; remembered for this template file. Takes effect with the next structure proposal")
+def not_a_place(rid: str, body: NotAPlaceIn, request: Request):
+    return orch(request).not_a_place(rid, body.slide, body.shape)
+
+
 @router.get("/outline/info", summary="How the template / previous report was read (reading, parts left out, open points) and the author's instructions for the structure")
 def outline_info(rid: str, request: Request):
     return orch(request).outline_info(rid)
@@ -315,6 +325,16 @@ def download(rid: str, request: Request):
     name, data = orch(request).deck_file(rid)
     return Response(data, media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
                     headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@router.get("/deck/preview", summary="The deck as pictures of the finished file (exact view, made on the server); available is false where this cannot be made")
+def deck_preview(rid: str, request: Request):
+    return orch(request).deck_preview(rid)
+
+
+@router.get("/deck/preview/{digest}/{n}.png", summary="One slide of the exact view")
+def deck_preview_page(rid: str, digest: str, n: int, request: Request):
+    return Response(orch(request).deck_preview_page(rid, digest, n), media_type="image/png", headers={"Cache-Control": "private, max-age=86400"})
 
 
 @router.get("/versions", summary="The versions of the draft: the current one and the earlier ones (download only)")
