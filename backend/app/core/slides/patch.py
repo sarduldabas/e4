@@ -1,7 +1,7 @@
 """Mending a finished deck, shape by shape.
 
 The look-and-repair loop (services/mend.py) finds a defect on a slide (by the pictures, by the checks of qa.py) and mends it with one of a few typed operations on one shape:
-set_text, set_size, set_box, clear, delete_slide. Nothing else may change, and never a text the template shows as it is (its logo, footer, fixed labels): an operation on a
+set_text, set_size, set_box, clear, delete_slide, mark_tick, set_cell, crop_picture, delete_shape, add_text. Nothing else may change, and never a text the template shows as it is (its logo, footer, fixed labels): an operation on a
 locked shape is refused. A patch carries the signature of the text the shape had when it was made, so the same patches can be applied to a deck that was built again, and a patch
 whose shape has other text now (the author changed it) is not applied but reported as stale: the slide is looked at again.
 """
@@ -21,7 +21,7 @@ from pptx.util import Emu, Pt
 from . import frames, package_check
 from .textfit import FLOOR_PT, shorten
 
-OPS = ("set_text", "set_size", "set_box", "clear", "delete_slide")
+OPS = ("set_text", "set_size", "set_box", "clear", "delete_slide", "mark_tick", "set_cell", "crop_picture", "delete_shape", "add_text")
 NUM = re.compile(r"\d+(?:[.,]\d+)*")
 FOOTER = (PP_PLACEHOLDER.SLIDE_NUMBER, PP_PLACEHOLDER.DATE, PP_PLACEHOLDER.FOOTER)
 EXTRA_OR_COPY = re.compile(r"^frr:(x\d+|f\d+:p(?:[2-9]|\d\d+))$")  # a slide the build added: an additional slide or a continuation page, never the template's own
@@ -79,8 +79,14 @@ def is_locked(sl, sh, rules: dict) -> bool:
     return int(sh.shape_id) in all_ids and int(sh.shape_id) not in mine
 
 
+def _cells(sh, rows: int = 8, cols: int = 6, width: int = 40) -> list[list[str]]:
+    t = sh.table
+    return [[_norm(t.cell(r, c).text)[:width] for c in range(min(cols, len(t.columns)))] for r in range(min(rows, len(t.rows)))]
+
+
 def inventory(deck: bytes, template: bytes, plan: dict) -> list[dict]:
-    """What a reviewer (or a model) needs to name a shape: per slide its tag and heading, and per shape id, kind, place on the slide (percent), text, size, and whether it may be changed."""
+    """What a reviewer (or a model) needs to name a shape: per slide its tag and heading, and per shape id, kind, place on the slide (percent), text, size, and whether it may be changed.
+    Kinds: text, table (with its cells), picture (with its aspect), box (a shape without text: a tick box, a frame, an empty place: `small` for a tick-box sized one)."""
     prs = Presentation(io.BytesIO(deck))
     W, H = int(prs.slide_width), int(prs.slide_height)
     rules = editable(template, plan)
@@ -88,14 +94,37 @@ def inventory(deck: bytes, template: bytes, plan: dict) -> list[dict]:
     for i, sl in enumerate(prs.slides, 1):
         shapes = []
         for sh in sl.shapes:
-            if sh.width is None or sh.height is None:
+            if sh.width is None or sh.height is None or sh.shape_type in (6, 9):  # groups and lines
                 continue
-            kind = "table" if getattr(sh, "has_table", False) and sh.has_table else "picture" if sh.shape_type == 13 else "text" if sh.has_text_frame and sh.text_frame.text.strip() else "shape"
-            if kind == "shape":
+            has_tbl = getattr(sh, "has_table", False) and sh.has_table
+            if has_tbl:
+                kind = "table"
+            elif sh.shape_type == 13:
+                kind = "picture"
+            elif sh.has_text_frame and sh.text_frame.text.strip():
+                kind = "text"
+            elif sh.shape_type in (1, 17) or (sh.has_text_frame and not sh.text_frame.text.strip()):  # autoshape / text box without text
+                if int(sh.width) * int(sh.height) > 0.8 * W * H:  # a background
+                    continue
+                kind = "box"
+            else:
                 continue
-            shapes.append({"id": int(sh.shape_id), "kind": kind, "box": [round(100 * int(sh.left or 0) / W), round(100 * int(sh.top or 0) / H), round(100 * int(sh.width) / W), round(100 * int(sh.height) / H)],
-                           "text": _norm(sh.text_frame.text)[:160] if kind == "text" else "", "pt": round(_pt(sh), 1) if kind == "text" else 0, "locked": is_locked(sl, sh, rules)})
-        out.append({"n": i, "tag": tag(sl), "shapes": shapes})
+            e = {"id": int(sh.shape_id), "kind": kind, "box": [round(100 * int(sh.left or 0) / W, 1), round(100 * int(sh.top or 0) / H, 1), round(100 * int(sh.width) / W, 1), round(100 * int(sh.height) / H, 1)],
+                 "text": _norm(sh.text_frame.text)[:160] if kind == "text" else "", "pt": round(_pt(sh), 1) if kind == "text" else 0, "locked": is_locked(sl, sh, rules)}
+            if kind == "table":
+                e["cells"] = _cells(sh)
+            elif kind == "picture":
+                try:
+                    px = sh.image.size
+                    e["pixels"] = list(px)
+                    e["crop"] = [round(100 * sh.crop_left), round(100 * sh.crop_top), round(100 * sh.crop_right), round(100 * sh.crop_bottom)]
+                except Exception:  # noqa: BLE001
+                    pass
+            elif kind == "box":
+                e["small"] = frames._tiny(sh, W, H)
+                e["empty"] = True
+            shapes.append(e)
+        out.append({"n": i, "tag": tag(sl), "shapes": shapes[:48]})
     return out
 
 
@@ -142,7 +171,69 @@ def _delete_slide(prs, sl) -> None:
             return
 
 
-def check(op: dict, prs, rules: dict) -> str | None:
+def _slide_text(sl) -> str:
+    parts = []
+    for x in sl.shapes:
+        if x.has_text_frame:
+            parts.append(_norm(x.text_frame.text))
+        elif getattr(x, "has_table", False) and x.has_table:
+            parts += [_norm(c.text) for r in x.table.rows for c in r.cells]
+    return " ".join(parts)
+
+
+def _fit_picture(sh, x: int, y: int, w: int, h: int) -> None:
+    """The picture inside the box, as large as it can be without being stretched, centred (its crop counts)."""
+    try:
+        iw, ih = sh.image.size
+    except Exception:  # noqa: BLE001
+        sh.left, sh.top, sh.width, sh.height = Emu(x), Emu(y), Emu(w), Emu(h)
+        return
+    vw, vh = iw * (1 - sh.crop_left - sh.crop_right), ih * (1 - sh.crop_top - sh.crop_bottom)
+    k = min(w / max(vw, 1), h / max(vh, 1))
+    pw, ph = int(vw * k), int(vh * k)
+    sh.left, sh.top, sh.width, sh.height = Emu(x + (w - pw) // 2), Emu(y + (h - ph) // 2), Emu(pw), Emu(ph)
+
+
+def _set_cell(sh, row: int, col: int, text: str) -> None:
+    cell = sh.table.cell(row, col)
+    tf = cell.text_frame
+    paras = tf.paragraphs
+    for extra in paras[1:]:
+        extra._p.getparent().remove(extra._p)
+    p0 = tf.paragraphs[0]
+    runs = list(p0.runs)
+    for extra in runs[1:]:
+        extra._r.getparent().remove(extra._r)
+    if runs:
+        runs[0].text = text
+    else:
+        p0.add_run().text = text
+
+
+def _add_text(sl, box: list[float], text: str, pt: float, W: int, H: int) -> None:
+    from pptx.dml.color import RGBColor
+
+    x, y, w, h = [max(0.0, float(v)) for v in box]
+    w, h = min(w, 100 - x), min(h, 100 - y)
+    tb = sl.shapes.add_textbox(Emu(int(W * x / 100)), Emu(int(H * y / 100)), Emu(int(W * w / 100)), Emu(int(H * h / 100)))
+    tf = tb.text_frame
+    tf.word_wrap = True
+    for k, line in enumerate(text.split("\n")):
+        para = tf.paragraphs[0] if k == 0 else tf.add_paragraph()
+        r = para.add_run()
+        r.text = line
+        r.font.size = Pt(max(float(pt or 14), FLOOR_PT))
+        r.font.color.rgb = RGBColor(0x26, 0x26, 0x26)
+
+
+def _own_pt(sl) -> float:
+    """The size of the writing around: what a new text on this slide should be set in."""
+    sizes = [_pt(x) for x in sl.shapes if x.has_text_frame and x.text_frame.text.strip() and _pt(x)]
+    sizes.sort()
+    return sizes[len(sizes) // 2] if sizes else 14.0
+
+
+def check(op: dict, prs, rules: dict, facts: str = "") -> str | None:
     """Why an operation may not be done (None when it may)."""
     if op.get("op") not in OPS:
         return "unknown operation"
@@ -151,17 +242,47 @@ def check(op: dict, prs, rules: dict) -> str | None:
         return "no such slide"
     if op["op"] == "delete_slide":
         return None if EXTRA_OR_COPY.match(tag(sl)) else "only an additional slide or a continuation page may be removed"
+    known = _numbers(_slide_text(sl)) | _numbers(facts)
+    if op["op"] == "add_text":
+        b, text = op.get("box") or [], str(op.get("text", "")).strip()
+        if len(b) != 4 or not all(isinstance(v, (int, float)) for v in b) or b[2] < 5 or b[3] < 3 or b[0] < 0 or b[1] < 0:
+            return "box out of range"
+        if not text or len(text) > 700:
+            return "no text, or too long"
+        if _norm(text) in {_norm(x.text_frame.text) for x in sl.shapes if x.has_text_frame}:
+            return "that text is already on the slide"
+        if not _numbers(text) <= known:
+            return "the new text has a figure that is not on the slide"
+        return None
     sh = _shape(sl, op.get("shape", -1))
     if sh is None:
         return "no such shape"
+    W, H = int(prs.slide_width), int(prs.slide_height)
+    if op["op"] == "mark_tick":  # the box of a form is the template's, but filling it in is the report's job: any empty, small shape may get its mark
+        if _slide_has_mark(sh):
+            return "the box is not empty"
+        return None if frames._tiny(sh, W, H) or max(int(sh.width), int(sh.height)) < W * 0.07 else "not a tick box (too large)"
     if is_locked(sl, sh, rules):
         return "the template's own text may not be changed"
     if op["op"] in ("set_text", "set_size", "clear") and not sh.has_text_frame:
         return "the shape holds no text"
     if op["op"] == "set_text":
-        text = str(op.get("text", ""))
-        if not _numbers(text) <= _numbers(" ".join(_norm(x.text_frame.text) for x in sl.shapes if x.has_text_frame)):
+        if not _numbers(str(op.get("text", ""))) <= known:
             return "the new text has a figure that is not on the slide"
+    if op["op"] == "set_cell":
+        if not (getattr(sh, "has_table", False) and sh.has_table):
+            return "the shape is not a table"
+        r, c = op.get("row", -1), op.get("col", -1)
+        if not (isinstance(r, int) and isinstance(c, int) and 0 <= r < len(sh.table.rows) and 0 <= c < len(sh.table.columns)):
+            return "no such cell"
+        if not _numbers(str(op.get("text", ""))) <= known:
+            return "the new text has a figure that is not on the slide"
+    if op["op"] == "crop_picture":
+        cr = op.get("crop") or []
+        if sh.shape_type != 13 or len(cr) != 4 or not all(isinstance(v, (int, float)) and 0 <= v <= 45 for v in cr) or cr[0] + cr[2] > 80 or cr[1] + cr[3] > 80:
+            return "not a picture, or the crop is out of range"
+    if op["op"] == "delete_shape" and sh.is_placeholder and getattr(sh, "placeholder_format", None) is not None and sh.placeholder_format.type in (PP_PLACEHOLDER.TITLE, PP_PLACEHOLDER.CENTER_TITLE):
+        return "the heading may not be removed"
     if op["op"] == "set_size" and not (4 <= float(op.get("pt", 0)) <= 60):
         return "size out of range"
     if op["op"] == "set_box":
@@ -171,7 +292,11 @@ def check(op: dict, prs, rules: dict) -> str | None:
     return None
 
 
-def apply(deck: bytes, template: bytes, plan: dict, ops: list[dict]) -> tuple[bytes, list[dict], list[dict]]:
+def _slide_has_mark(sh) -> bool:
+    return bool(sh.has_text_frame and sh.text_frame.text.strip())
+
+
+def apply(deck: bytes, template: bytes, plan: dict, ops: list[dict], facts: str = "") -> tuple[bytes, list[dict], list[dict]]:
     """The deck with the operations done: (new file, done, refused or stale [with 'why']). An operation with a signature is only done when the shape still has the text it had then."""
     prs = Presentation(io.BytesIO(deck))
     rules = editable(template, plan)
@@ -179,8 +304,8 @@ def apply(deck: bytes, template: bytes, plan: dict, ops: list[dict]) -> tuple[by
     before = {(tag(s), int(sh.shape_id)): sig(tag(s), int(sh.shape_id), sh.text_frame.text if sh.has_text_frame else "") for s in prs.slides for sh in s.shapes}
     done, bad, deletes = [], [], []
     for op in ops:
-        why = check(op, prs, rules)
-        if why is None and op.get("sig") and op["op"] != "delete_slide" and before.get((op["slide"], int(op["shape"]))) != op["sig"]:
+        why = check(op, prs, rules, facts)
+        if why is None and op.get("sig") and op.get("shape") is not None and op["op"] not in ("delete_slide", "add_text") and before.get((op["slide"], int(op["shape"]))) != op["sig"]:
             why = "stale: the shape has other text now"
         if why:
             bad.append({**op, "why": why})
@@ -189,8 +314,25 @@ def apply(deck: bytes, template: bytes, plan: dict, ops: list[dict]) -> tuple[by
             deletes.append(op)
             continue
         sl = next(s for s in prs.slides if tag(s) == op["slide"])
+        if op["op"] == "add_text":
+            _add_text(sl, op["box"], str(op["text"]).strip(), float(op.get("pt") or _own_pt(sl)), W, H)
+            done.append(op)
+            continue
         sh = _shape(sl, op["shape"])
-        if op["op"] == "set_text":
+        if op["op"] == "mark_tick":
+            from .render_frames import tick_box
+
+            tick_box(sl, sh)
+        elif op["op"] == "set_cell":
+            _set_cell(sh, int(op["row"]), int(op["col"]), str(op["text"]))
+        elif op["op"] == "crop_picture":
+            l, t, r, b = [float(v) / 100 for v in op["crop"]]
+            x0, y0, w0, h0 = int(sh.left), int(sh.top), int(sh.width), int(sh.height)
+            sh.crop_left, sh.crop_top, sh.crop_right, sh.crop_bottom = l, t, r, b
+            _fit_picture(sh, x0, y0, w0, h0)
+        elif op["op"] == "delete_shape":
+            sh._element.getparent().remove(sh._element)
+        elif op["op"] == "set_text":
             _set_text(sh, str(op["text"]))
         elif op["op"] == "clear":
             _set_text(sh, "")
@@ -202,7 +344,10 @@ def apply(deck: bytes, template: bytes, plan: dict, ops: list[dict]) -> tuple[by
         elif op["op"] == "set_box":
             x, y, w, h = [max(0.0, float(v)) for v in op["box"]]
             w, h = min(w, 100 - x), min(h, 100 - y)
-            sh.left, sh.top, sh.width, sh.height = Emu(int(W * x / 100)), Emu(int(H * y / 100)), Emu(int(W * w / 100)), Emu(int(H * h / 100))
+            if sh.shape_type == 13:  # a picture is never stretched: it takes the largest size that fits the box
+                _fit_picture(sh, int(W * x / 100), int(H * y / 100), int(W * w / 100), int(H * h / 100))
+            else:
+                sh.left, sh.top, sh.width, sh.height = Emu(int(W * x / 100)), Emu(int(H * y / 100)), Emu(int(W * w / 100)), Emu(int(H * h / 100))
         done.append(op)
     for op in deletes:
         sl = next((s for s in prs.slides if tag(s) == op["slide"]), None)

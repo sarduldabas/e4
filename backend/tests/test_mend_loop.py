@@ -85,3 +85,55 @@ def test_a_round_that_does_not_make_the_deck_better_is_undone(make_client, tmp_p
     qa = c.get(f"{base}/deck").json()["template_check"]
     assert [i for i in qa["issues"] if i["kind"] == "visual"]  # and the author is told what is left
     assert eyes.looks <= 1 + mend.ROUNDS
+
+
+class Reviewer:
+    """A scripted vision model that knows nothing about this template: it reports what a person would (an empty option box, an empty labelled box, a tiny picture) and mends it only through
+    the typed operations it is given in the payload (shape ids, 'ticks.apply', the brief)."""
+
+    def __init__(self, ctx):
+        self.real = ctx.runner.run_env
+        self.ticked = set()
+        self.payloads = []
+        ctx.runner.run_env = self
+
+    def __call__(self, agent_id, payload, **kw):
+        if agent_id == "deck-inspector":
+            out = []
+            for s in payload["slides"]:
+                for x in s["shapes"]:
+                    if x["kind"] == "box" and x.get("small") and (s["tag"], x["id"]) not in self.ticked:
+                        out.append({"slide": s["n"], "shape": x["id"], "kind": "unticked", "message": "An option box is not ticked.", "severity": "blocker", "fix": "tick the box"})
+                        break
+                if out:
+                    break
+            return {"mode": "llm", "output": {"issues": out}}
+        if agent_id == "deck-repairer":
+            self.payloads.append(payload)
+            ops = []
+            for x in payload["issues"]:
+                if x["kind"] == "unticked":
+                    ops.append({"op": "mark_tick", "shape": x["shape"]})
+                    self.ticked.add((payload["tag"], x["shape"]))
+            return {"mode": "llm", "output": {"ops": ops, "summary": "ticked"}}
+        return self.real(agent_id, payload, **kw)
+
+
+def test_a_gap_the_model_finds_is_mended_with_the_typed_operations_until_none_is_left(make_client, tmp_path):
+    c, rid, base = _report(make_client, tmp_path, [("Vorlage.pptx", make_cto_template(boxes="shape"), "template")])
+    ctx = c.app.state.ctx
+    rv = Reviewer(ctx)
+    research(c, base)
+    with ctx.db.session() as s:
+        ver = get_report(s, rid).version_no
+    assert rv.ticked and rv.payloads  # the repairer was asked, and ticked
+    p = rv.payloads[0]
+    assert p["brief"]["topic"] and p["ticks"]["apply"] in ("information", "decision") and p["content"]  # it was given the brief, the option that applies and the deck's own statements
+    patches = mend.stored(ctx, rid, ver)
+    assert any(o["op"] == "mark_tick" for o in patches)
+    qa = c.get(f"{base}/deck").json()["template_check"]
+    assert qa["looked"] and not [i for i in qa["issues"] if i["kind"] == "visual"]  # nothing is left for the author
+    deck = c.get(f"{base}/deck/download").content
+    prs = Presentation(io.BytesIO(deck))
+    marked = [sh for sl in prs.slides for sh in sl.shapes if sh.has_text_frame and sh.text_frame.text.strip() == "X"]
+    assert len(marked) >= 2  # the repaired boxes carry their mark in the finished file
