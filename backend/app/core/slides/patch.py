@@ -209,6 +209,7 @@ def apply(deck: bytes, template: bytes, plan: dict, ops: list[dict]) -> tuple[by
         if sl is not None:
             _delete_slide(prs, sl)
             done.append(op)
+    package_check.unique_shape_ids(prs)
     package_check.sync_sections(prs)
     buf = io.BytesIO()
     prs.save(buf)

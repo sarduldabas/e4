@@ -80,6 +80,29 @@ def check(data: bytes) -> list[str]:
     return out
 
 
+def unique_shape_ids(prs) -> int:
+    """Every shape of a slide gets its own id (PowerPoint offers to "repair" a slide where two shapes share one: cloned shapes and cloned slides bring the id of the original along). The first
+    shape keeps its id, so the references that point at it (animations, connectors) stay right; a later one gets the next free number. Returns how many were renumbered."""
+    P = "{%s}" % NS["p"]
+    changed = 0
+    for sl in prs.slides:
+        els = list(sl._element.iter(P + "cNvPr"))
+        used = {int(e.get("id")) for e in els if (e.get("id") or "").isdigit()}
+        nxt = max(used | {1}) + 1
+        seen: set[str] = set()
+        for e in els:
+            i = e.get("id")
+            if i is None or i in seen or not i.isdigit():
+                if i is None or not i.isdigit() or i in seen:
+                    e.set("id", str(nxt))
+                    seen.add(str(nxt))
+                    nxt += 1
+                    changed += 1
+                continue
+            seen.add(i)
+    return changed
+
+
 def sync_sections(prs) -> None:
     """Make the section list of the slide panel say what the deck is now: every slide in exactly one section, in the order of the slides. A slide the template had stays in its section; a slide the
     build added (a copy, an additional slide) goes into the section of the slide before it; a slide that is gone is taken out. Without sections nothing is done."""

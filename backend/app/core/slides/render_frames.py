@@ -10,6 +10,7 @@ The frames of the template come from `frames.analyse`; the content from the slid
 from __future__ import annotations
 
 import copy
+import collections
 import io
 import re
 
@@ -252,6 +253,7 @@ class Page:
         self.free: dict | None = None             # a spec drawn into the free area (frames without places, or leftovers on an additional slide)
         self.extra = False                        # an additional slide: the places of the frame are taken off
         self.spec: dict = {}
+        self.spill: list[str] = []                # points that did not fit the slide of a summary or decision frame: they go to the speaker notes, not onto copies of the slide
 
 
 class FrameDeck(Deck):
@@ -335,8 +337,60 @@ class FrameDeck(Deck):
         for ch in list(bp):
             bp.remove(ch)
 
+    def _plain_layout(self):
+        """The layout for a slide the template does not have (an additional section, the sources): the layout that the template's own content slides use most, and never a picture page (the
+        cover's photograph) or a title-slide layout. None when the template tells nothing."""
+        if getattr(self, "_plain", False) is not False:
+            return self._plain
+        W, H = int(self.prs.slide_width), int(self.prs.slide_height)
+        by_name = {l.name: l for l in self.prs.slide_layouts}
+        count: collections.Counter = collections.Counter(f.get("layout") for f in self.plan["frames"] if f["role"] in ("content", "summary", "decision", "sources") and f.get("layout") in by_name)
+        for name, _n in count.most_common():
+            lay = by_name[name]
+            if any(str(p.placeholder_format.type).startswith("TITLE") for p in lay.placeholders) and not reference.layout_covers(lay, W, H) and not reference._layout_is_title(lay):
+                self._plain = by_name[name]
+                return self._plain
+        self._plain = None
+        return None
+
+    def _layout(self, kind: str):
+        base = super()._layout(kind)
+        if kind == "content" and self.template and (reference.layout_covers(base, int(self.prs.slide_width), int(self.prs.slide_height)) or reference._layout_is_title(base)):
+            lay = self._plain_layout()  # the reference's content layout turned out to be a picture page (the cover's photograph): a plain one of the template's own is used instead
+            if lay is not None:
+                return lay
+        return base
+
+    CHOICE_WORDS = {"information": {"information", "info", "zur information", "for information", "zur kenntnisnahme"},
+                    "decision": {"entscheidung", "decision", "zur entscheidung", "for decision", "beschluss", "zur beschlussfassung"}}
+    CHOICE_LABEL = {"information": ("Information", "Information"), "decision": ("Entscheidung", "Decision")}
+
+    def _relabel(self, sl, c: dict) -> None:
+        """The two tick boxes of a template can name themselves in different languages ("Information" / "Entscheidung" next to "Decision"): their words follow the language of the report. Only a label
+        that says nothing but the choice is touched, and only its words (the box, the font, the colour stay)."""
+        lab = _shape(sl, c["label_shape"]) if c.get("label_shape") is not None else None
+        if lab is None or not getattr(lab, "has_text_frame", False):
+            return
+        runs = [r for p in lab.text_frame.paragraphs for r in p.runs if r.text.strip()]
+        word = "".join(r.text for r in runs).strip().strip("".join(frames.TICK_GLYPHS) + ":–- ").lower()
+        if len(runs) < 1 or word not in self.CHOICE_WORDS[c["kind"]]:
+            return
+        new = _t(self.lang, *self.CHOICE_LABEL[c["kind"]])
+        done = False
+        for r in runs:
+            core = r.text.strip("".join(frames.TICK_GLYPHS) + ":–- ")
+            if not core:
+                continue
+            if not done:
+                r.text = r.text.replace(core, new, 1) if core in r.text else new
+                done = True
+            else:
+                r.text = r.text.replace(core, "", 1)
+
     def _write_choices(self, sl, f: dict) -> None:
         """The tick box of the template that applies to this report ("Information" or "Entscheidung") gets its X."""
+        for c in f.get("choices", []):
+            self._relabel(sl, c)
         if not self.choice:
             return
         for c in f.get("choices", []):
@@ -610,6 +664,21 @@ class FrameDeck(Deck):
             data.add_series(s.get("name") or ch.get("unit") or " ", s["values"])
         gf.chart.replace_data(data)
 
+    def _too_small(self, region: dict, blk: dict) -> bool:
+        """Would the picture fill less than a third of its place (it is much taller or wider than the place)? Then it cannot be read there."""
+        from . import pictures
+
+        data = self._images.get(blk.get("asset_id"))
+        if not data:
+            return False
+        try:
+            _, iw, ih = pictures.apply_crop(data, blk.get("crop"))
+            x, y, w, h = [int(v) for v in region["box"]]
+            pw, ph = pictures.fit(w, h, iw, ih)
+        except Exception:  # noqa: BLE001
+            return False
+        return (pw * ph) / max(1, w * h) < 0.33
+
     def _fill_image(self, sl, sh, region: dict, blk: dict) -> None:
         from . import pictures
 
@@ -746,11 +815,21 @@ class FrameDeck(Deck):
             tchunks[r["id"]] = parts or [[]]
         for b in tables[len(table_r):] + charts[len(chart_r):] + images[len(image_r):]:
             left.append(b)
+        for r, b in zip(image_r, images):  # a picture that would be too small in its place to read (a tall flowchart in half a box) is also shown at full size on a slide of its own
+            if self._too_small(r, b) and b not in left:
+                left.append(b)
+        spill: list[str] = []
+        if f["role"] in ("summary", "decision"):  # one slide by nature: what does not fit is not repeated on copies of the slide (five slides with the same heading), it goes to the notes
+            for r in text_r:
+                parts = chunks[r["id"]]
+                spill += [i["text"] for part in parts[1:] for i in part]
+                chunks[r["id"]] = parts[:1]
         n_pages = max([1] + [len(v) for v in chunks.values()] + [len(v) for v in tchunks.values()])
         pages: list[Page] = []
         for k in range(n_pages):
             p = Page()
             p.spec = spec
+            p.spill = spill if k == 0 else []
             for r in text_r:
                 parts = chunks[r["id"]]
                 if k < len(parts):
@@ -993,10 +1072,16 @@ class FrameDeck(Deck):
                 self._write_page(sl, f, pg, first=k == 0, spec=sp)
                 if self.mode == "previous":
                     self._clear_drops(sl, f)
+                if self.mode == "previous" or f.get("title_free"):  # a heading the template repeats on several slides is the slide's message, not a fixed title
                     t = _shape(sl, f["title_shape"]) if f.get("title_shape") else None
-                    if t is not None and sp.get("title"):
+                    if t is not None and sp.get("title") and not sp.get("gap"):
                         reference.set_text(t, sp["title"])
-                self._notes(sl, sp)
+                sp_n = {**sp, "notes": (sp.get("notes", "") + ("\n\n" if sp.get("notes") else "") + _t(self.lang, "Nicht auf der Folie (kein Platz):", "Not on the slide (no room):") + "\n- " + "\n- ".join(pg.spill))} if pg.spill else sp
+                self._notes(sl, sp_n)
+                if k > 0 and len(items) > 1 and f.get("title_shape") and not f.get("title_free") and self.mode != "previous":  # a continuation page says that it is one: the same heading five times is not
+                    t = _shape(sl, f["title_shape"])
+                    if t is not None and getattr(t, "has_text_frame", False) and t.text_frame.text.strip():
+                        reference.set_text(t, (sp.get("title") if pg.extra and sp.get("title") else f"{' '.join(f['title'].split())} ({k + 1}/{len(items)})"))
         # additional slides that belong to no frame (sections the author added, the change log ...): in the look of the template, after the frame
         # they were put behind (None: before the thank-you slide)
         for xi, (after, sp) in enumerate(extras, 1):
@@ -1031,6 +1116,7 @@ class FrameDeck(Deck):
         self.cover_open = False
         self.closing_el = None
         self.prs.part.rename_slide_parts([x.rId for x in self.prs.slides._sldIdLst])
+        package_check.unique_shape_ids(self.prs)
         package_check.sync_sections(self.prs)  # the slide panel's sections must name every slide once: PowerPoint offers to "repair" a deck where they do not
         out = io.BytesIO()
         self.prs.save(out)

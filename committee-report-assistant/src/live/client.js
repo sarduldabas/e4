@@ -82,6 +82,7 @@ export const api = {
   buildDeck: (rid) => post(`${R(rid)}/deck/build`),
   // the draft
   deck: (rid) => get(`${R(rid)}/deck`),
+  setDeckChoice: (rid, choice) => put(`${R(rid)}/deck/choice`, { choice }),
   deckPreview: (rid) => get(`${R(rid)}/deck/preview`),
   previewUrl: (rid, digest, n) => `${BASE}${R(rid)}/deck/preview/${digest}/${n}.png`,
   patchSlide: (rid, id, spec) => patch(`${R(rid)}/deck/slides/${id}`, { spec }),

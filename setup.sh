@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # One script that checks everything this app needs and installs what is missing. Safe to run again at any time: what is there is left alone.
-#   macOS : Xcode command line tools, Homebrew, Python 3.12+, Node 20+, git, curl, the Python packages of agents/ and backend/, the npm packages of the
+#   macOS : Xcode command line tools, Python 3.12+, Node 20+ (Homebrew only if they are missing and you are an administrator; otherwise they go into ~/.local), git, curl, the Python packages of agents/ and backend/, the npm packages of the
 #           front end, agents/.env. Then it tests that all of it really works.
 #   Linux : the same checks for Python, Node and the packages (the system packages themselves you install with your package manager).
 # Called by run.command and by ./start-all.sh --install; you can also run it by hand:  bash setup.sh
@@ -8,13 +8,14 @@
 # Works on a freshly downloaded folder too (no need to make the files executable first: run it with `bash`).
 set -u
 root="$(cd "$(dirname "$0")" && pwd)"
-WITH_OFFICE=0
-for a in "$@"; do [ "$a" = "--with-office" ] && WITH_OFFICE=1; done
+WITH_OFFICE=1  # LibreOffice draws the slides for the vision check: installed by default (--no-office skips it)
+for a in "$@"; do [ "$a" = "--no-office" ] && WITH_OFFICE=0; done
 OS="$(uname -s)"
 ARCH="$(uname -m)"
 MIN_PY="3.12"
 MIN_NODE=20
 PROBLEMS=()
+export PATH="$HOME/.local/bin:$PATH"   # where the no-admin installs of Python (uv) and Node end up
 
 say()  { printf '\n\033[1m== %s\033[0m\n' "$*"; }
 ok()   { printf '  \033[32mOK\033[0m   %s\n' "$*"; }
@@ -66,6 +67,39 @@ retry() {   # retry <times> <command...>: networks at work are flaky
   return 1
 }
 
+is_admin() { [ "$OS" != Darwin ] || id -Gn 2>/dev/null | tr ' ' '\n' | grep -qx admin; }
+
+persist_local_bin() {   # new Terminal windows must find what was installed into ~/.local/bin
+  local line='export PATH="$HOME/.local/bin:$PATH"'
+  grep -qsF "$line" "$HOME/.zprofile" 2>/dev/null || { echo "$line" >> "$HOME/.zprofile"; info "added ~/.local/bin to ~/.zprofile (new Terminal windows find it)"; }
+}
+
+# Python without admin rights and without Homebrew: uv (a small single program) downloads a ready-made Python into the user's own folder.
+install_python_user() {
+  info "Installing Python $MIN_PY into your own folder (no admin rights needed) ..."
+  have uv || retry 3 sh -c 'curl -LsSf https://astral.sh/uv/install.sh | sh' || return 1
+  export PATH="$HOME/.local/bin:$PATH"; hash -r
+  retry 2 uv python install 3.12 || return 1
+  persist_local_bin
+}
+
+# Node without admin rights and without Homebrew: the official tar.gz from nodejs.org, unpacked into ~/.local/node.
+install_node_user() {
+  local os arch sums file dir
+  case "$OS" in Darwin) os=darwin;; *) os=linux;; esac
+  case "$ARCH" in arm64|aarch64) arch=arm64;; *) arch=x64;; esac
+  info "Installing Node $MIN_NODE into your own folder (no admin rights needed) ..."
+  sums="$(retry 3 curl -fsSL "https://nodejs.org/dist/latest-v${MIN_NODE}.x/SHASUMS256.txt")" || return 1
+  file="$(printf '%s\n' "$sums" | awk '{print $2}' | grep -E "^node-v[0-9.]+-${os}-${arch}\.tar\.gz$" | head -1)"
+  [ -n "$file" ] || return 1
+  dir="$HOME/.local/node"; mkdir -p "$dir" "$HOME/.local/bin"
+  retry 3 curl -fsSL -o "$dir/$file" "https://nodejs.org/dist/latest-v${MIN_NODE}.x/$file" || return 1
+  rm -rf "$dir/current" && mkdir -p "$dir/current" && tar xzf "$dir/$file" -C "$dir/current" --strip-components=1 || return 1
+  rm -f "$dir/$file"
+  for b in node npm npx; do ln -sf "$dir/current/bin/$b" "$HOME/.local/bin/$b"; done
+  hash -r; persist_local_bin
+}
+
 manual_help() {
   cat <<TXT
 
@@ -108,25 +142,28 @@ if [ "$OS" = Darwin ]; then
     echo; ok "command line tools installed"
   fi
 
-  # ---------------------------------------------------------------------------------------------- 3. Homebrew
-  say "3/6  Homebrew (installs Python and Node)"
+  # ---------------------------------------------------------------------------------------------- 3. Homebrew (only when needed)
+  say "3/6  Homebrew (only needed to install Python or Node)"
   load_brew || true
-  if have brew; then
+  PY0="$(find_python || true)"; NM0="$(node_major || true)"
+  if [ -n "$PY0" ] && [ -n "$NM0" ] && [ "$NM0" -ge "$MIN_NODE" ] && have npm; then
+    ok "not needed: Python and Node are already installed"
+    have brew && persist_brew
+  elif have brew; then
     ok "Homebrew $(brew --version 2>/dev/null | head -1 | sed 's/Homebrew //')"
-  else
+    persist_brew
+  elif is_admin; then
     info "Not installed yet. It will ask for your Mac password once (you do not see the letters while typing)."
     inst="$(mktemp -t brewinstall)"
     if retry 3 curl -fsSL -o "$inst" https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh && /bin/bash "$inst"; then
       rm -f "$inst"
-      load_brew || die "Homebrew was installed but cannot be found. Open a new Terminal window and run ./setup.sh again."
-      ok "Homebrew installed"
+      load_brew && ok "Homebrew installed" && persist_brew || warn "Homebrew was installed but cannot be found in this window; trying without it."
     else
-      warn "Homebrew could not be installed here."
-      manual_help
-      PROBLEMS+=("Homebrew")
+      warn "Homebrew could not be installed; trying without it."
     fi
+  else
+    ok "this Mac account is not an administrator: Homebrew is skipped, Python and Node go into your own folder instead"
   fi
-  have brew && persist_brew
 else
   say "2/6  Developer tools"; ok "not needed on Linux"
   say "3/6  Homebrew"; ok "not needed on Linux"
@@ -140,6 +177,10 @@ if [ -z "$PY" ] && have brew; then
   retry 2 brew install python@3.12 || warn "brew could not install Python"
   PY="$(find_python || true)"
 fi
+if [ -z "$PY" ]; then
+  install_python_user || warn "the no-admin install of Python did not work"
+  hash -r; PY="$(find_python || true)"
+fi
 if [ -n "$PY" ]; then ok "Python $("$PY" -c 'import sys; print(".".join(map(str, sys.version_info[:3])))') at $PY"
 else warn "Python $MIN_PY or newer is missing."; PROBLEMS+=("Python $MIN_PY+"); [ "$OS" = Darwin ] && manual_help; fi
 
@@ -148,6 +189,10 @@ if { [ -z "$NM" ] || [ "$NM" -lt "$MIN_NODE" ]; } && have brew; then
   info "Node $MIN_NODE or newer is not there${NM:+ (found Node $NM)}: installing it with Homebrew (a few minutes)."
   retry 2 brew install node || warn "brew could not install Node"
   have brew && brew link --overwrite node >/dev/null 2>&1 || true
+  hash -r; NM="$(node_major || true)"
+fi
+if [ -z "$NM" ] || [ "$NM" -lt "$MIN_NODE" ] || ! have npm; then
+  install_node_user || warn "the no-admin install of Node did not work"
   hash -r; NM="$(node_major || true)"
 fi
 if [ -n "$NM" ] && [ "$NM" -ge "$MIN_NODE" ] && have npm; then ok "Node $(node -v), npm $(npm -v)"

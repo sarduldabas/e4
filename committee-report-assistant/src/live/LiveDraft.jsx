@@ -27,7 +27,11 @@ function ExactView({ rid, deck, idx, toast }) {
     return () => clearTimeout(timer);
   }, [rid, deck]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (pv?.pages === deck.slides.length) setPage(idx + 1); }, [idx, pv?.pages, deck.slides.length]);
-  if (pv && !pv.available) return <p className="canvas-hint"><Info size={13} /> {t('The exact view cannot be made on this server. The preview shows the content only.')}</p>;
+  if (pv && !pv.available) return (
+    <div className="canvas-hint warnbox"><p><AlertTriangle size={13} /> <b>{t('This server cannot draw the slides, so nothing could be looked at.')}</b> {t('The preview below shows the content only; it can differ from the PowerPoint file.')}</p>
+      {(pv.fix || []).map((f, i) => <p key={i} className="small"><code>{f}</code></p>)}
+      <p className="small muted">{t('After installing, restart the backend and open the draft again.')}</p></div>
+  );
   const n = pv?.pages || 0;
   const p = Math.min(Math.max(page, 1), Math.max(n, 1));
   return (
@@ -52,8 +56,12 @@ function TemplateCheck({ check, onJump }) {
   return (
     <section className="card pad">
       <div className="card-head"><h2>{t('Check against your template')}</h2><span className={`pill ${issues.length ? 'warn' : looked ? 'good' : ''}`}>{issues.length ? t('{n} to look at', { n: issues.length }) : looked ? t('All clear') : t('Rules only')}</span></div>
-      <p className="muted small">{looked ? t('Every slide was looked at by the vision model next to its template slide{fixed}.', { fixed: fixed ? ` · ${t('{n} problems were fixed automatically', { n: fixed })}` : '' })
-        : t('The vision check did not run on this draft (no model reachable or no picture renderer on the server). Only the file rules were checked: please look at the exact view before you share it.')}</p>
+      {looked ? <p className="muted small">{t('Every slide was looked at by the vision model next to its template slide{fixed}.', { fixed: fixed ? ` · ${t('{n} problems were fixed automatically', { n: fixed })}` : '' })}</p>
+        : <div className="small">
+          <p><AlertTriangle size={13} /> <b>{check.look?.why_not === 'renderer' ? t('The vision check did not run: this server cannot draw slides as pictures.') : check.look?.why_not === 'model' ? t('The vision check did not run: no vision model answered.') : t('The vision check did not run.')}</b> {t('Only the file rules were checked. Please look at every slide before you share it.')}</p>
+          {(check.look?.fix || []).map((f, i) => <p key={i}><code>{f}</code></p>)}
+          {check.look?.why_not?.startsWith('error') && <p className="muted">{check.look.why_not}</p>}
+        </div>}
       {issues.length === 0 ? <p className="muted small">{t('The file keeps every slide of your template and nothing outside the places was changed.')}</p>
         : <ul className="plain">{issues.slice(0, 8).map((x, i) => <li key={i} className="small">{x.slide ? <button className="textlink" onClick={() => onJump?.(x.slide)}>{t('Slide {n}', { n: x.slide })}</button> : null} {x.message}</li>)}</ul>}
     </section>
@@ -309,6 +317,18 @@ function Editor({ rid, c, reload, layouts, lang, toast }) {
             <div className="card-head"><h2>{t('Checks')}</h2><span className={`pill ${attn.length ? 'warn' : 'good'}`}>{attn.length ? t('{n} to look at', { n: attn.length }) : t('All clear')}</span></div>
             <Checks items={attn} rid={rid} toast={toast} reload={reload} load={load} onJump={jump} />
           </section>
+          {deck.template_mode && deck.template_choice && (
+            <section className="card pad">
+              <div className="card-head"><h2>{t('Box ticked on the template slides')}</h2></div>
+              <div className="row small" style={{ gap: 8, alignItems: 'center' }}>
+                {['information', 'decision'].map((v) => (
+                  <button key={v} className={`chip ${deck.template_choice.value === v ? 'on' : ''}`} onClick={async () => { try { await api.setDeckChoice(rid, v); await load(true); } catch (e) { toast(errText(e), 'warn'); } }}>{v === 'information' ? t('Information') : t('Decision')}</button>
+                ))}
+                {deck.template_choice.chosen && <button className="textlink" onClick={async () => { try { await api.setDeckChoice(rid, null); await load(true); } catch (e) { toast(errText(e), 'warn'); } }}>{t('Decide automatically')}</button>}
+              </div>
+              <p className="muted small">{deck.template_choice.chosen ? t('You chose this box.') : t('Chosen from your brief: Decision when a decision is requested or the deck has a decision slide, otherwise Information.')}</p>
+            </section>
+          )}
           {deck.template_mode && <TemplateCheck check={deck.template_check} onJump={(n) => { const sl = deck.slides[n - 1]; if (sl) setSel(sl.id); }} />}
 
           <section className="card pad">

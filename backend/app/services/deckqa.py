@@ -35,7 +35,7 @@ def check(ctx: Context, rid: str, ver: int, lang: str, template: bytes, deck: by
         res["issues"] += [i for i in old.get("issues", []) if i["kind"] in ("pixels", "visual")]
         res["checked"] = sorted(set(res["checked"]) | set(old.get("checked", [])))
         res["ok"] = not res["issues"]
-        res["looked"], res["repaired"] = old.get("looked", False), old.get("repaired", [])
+        res["looked"], res["repaired"], res["look"] = old.get("looked", False), old.get("repaired", []), old.get("look")
     else:
         res["looked"] = False
         if mended and mended.get("looked"):  # the look-and-repair loop already looked at every slide (and mended what it could): what it left is what the author is told
@@ -59,5 +59,7 @@ def check(ctx: Context, rid: str, ver: int, lang: str, template: bytes, deck: by
         res["ok"] = not res["issues"]
         res["score"] = max(0.0, round(1.0 - 0.1 * len(res["issues"]), 2))
         res["repaired"] = (mended or {}).get("fixed", [])[:40]
+        why = None if res["looked"] else ((mended or {}).get("why_not") or ("renderer" if not raster.available() else "model"))
+        res["look"] = {"ran": bool(res["looked"]), "why_not": why, "fix": [] if res["looked"] else raster.diagnose()["fix"] if why == "renderer" else []}
     ctx.store.put(_key(rid, ver), json.dumps(res, ensure_ascii=False).encode())
     return res

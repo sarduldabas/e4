@@ -76,3 +76,43 @@ def test_no_prompt_text_of_any_template_is_left_on_the_finished_slides(name):
         for r in f["regions"]:
             if r["kind"] in ("text", "lead") and r["shape"] in _texts(sl):
                 assert not frames.is_prompt(_texts(sl)[r["shape"]].splitlines()[-1]) or _texts(sl)[r["shape"]].startswith("Open"), f"{name} slide {f['n']}"
+
+
+def test_a_heading_the_template_repeats_on_several_slides_becomes_the_message_of_each_slide_and_a_unique_heading_stays():
+    from app.services.frameplan import mark_shared_headings
+
+    tpl = CORPUS["repeated-heading"]()
+    plan = frames.analyse(tpl)
+    mark_shared_headings(plan)
+    free = [f["n"] for f in plan["frames"] if f.get("title_free")]
+    assert free == [2, 3, 4]
+    out = build_frames_pptx(tpl, fill_groups(plan), cover=COVER, lang="en", plan=plan)
+    heads = [next(sh.text_frame.text for sh in s.shapes if sh.is_placeholder and sh.has_text_frame and sh.placeholder_format.type in (1, 3)) for s in Presentation(io.BytesIO(out)).slides]
+    assert heads[1:4] == ["Message 2", "Message 3", "Message 4"] and heads[4] == "Appendix"
+
+
+def test_tick_labels_follow_the_language_of_the_report_and_the_applying_box_gets_its_x():
+    tpl = CORPUS["table-notes"]()
+    plan = frames.analyse(tpl)
+    for lang, words in (("de", ("Information", "Entscheidung")), ("en", ("Information", "Decision"))):
+        out = build_frames_pptx(tpl, fill_groups(plan, lang), cover=COVER, lang=lang, plan=plan, choice="decision")
+        sl = list(Presentation(io.BytesIO(out)).slides)[3]
+        c = {x["kind"]: x for x in plan["frames"][3]["choices"]}
+        text = {sh.shape_id: sh.text_frame.text for sh in sl.shapes if sh.has_text_frame}
+        assert words[0] in text[c["information"]["label_shape"]] and words[1] in text[c["decision"]["label_shape"]]
+        assert text[c["decision"]["box_shape"]].strip() == "X" and text[c["information"]["box_shape"]].strip() == ""
+
+
+def test_a_summary_slide_never_repeats_itself_what_does_not_fit_goes_to_the_notes():
+    tpl = CORPUS["cto"]()
+    plan = frames.analyse(tpl)
+    summ = next(f for f in plan["frames"] if f["role"] == "summary")
+    groups = fill_groups(plan)
+    from app.core.slides import normalise
+
+    items = [{"text": f"Point number {k} with a few more words so that it takes room", "claim_ids": ["c1"]} for k in range(60)]
+    groups[summ["n"]] = [normalise({"layout": "bullets", "title": "Answer", "kind": "summary", "blocks": [{"slot": "bullets", "type": "bullets", "items": items}]}, "en")[0]]
+    out = build_frames_pptx(tpl, groups, cover=COVER, lang="en", plan=plan)
+    slides = list(Presentation(io.BytesIO(out)).slides)
+    assert len(slides) == len(plan["frames"])  # one slide per template slide: nothing was copied
+    assert any("no room" in sl.notes_slide.notes_text_frame.text for sl in slides if sl.has_notes_slide)

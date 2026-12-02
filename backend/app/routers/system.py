@@ -34,7 +34,13 @@ async def system_status(request: Request) -> dict:
     settings = request.app.state.ctx.settings
     llm = (info or {}).get("llm") or {}
     return {"backend": "ok", "agents": "up" if info else "down", "mode": (info or {}).get("mode"), "llm": {"configured": bool(llm.get("configured")), "deployment": llm.get("deployment"), "auth": llm.get("auth"), "routing": llm.get("routing")},
-            "web_enabled": settings.allow_web}
+            "web_enabled": settings.allow_web, "renderer": _renderer()}
+
+
+@router.get("/api/v1/system/render", summary="Can this server draw slides as pictures (the vision check, the repair loop and the exact view depend on it)? Renders a test slide; says what to install if not")
+def system_render() -> dict:
+    from ..core.slides import raster
+    return raster.diagnose()
 
 
 @router.get("/api/v1/system/models/check", summary="Calls every model deployment in use once: which tier and agent goes to which deployment, and whether each one answers")
@@ -45,3 +51,9 @@ async def check_models(request: Request) -> dict:
         raise HTTPException(503, f"Agents service not reachable: {e}") from e
     except AgentsError as e:
         raise HTTPException(502, f"Agents service error ({e.status}): {e.detail[:200]}") from e
+
+
+def _renderer() -> dict:
+    from ..core.slides import raster
+    ok = raster.available()
+    return {"available": ok, "engine": raster.engine(), "fix": [] if ok else raster.diagnose()["fix"]}

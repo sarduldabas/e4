@@ -39,7 +39,23 @@ def source(s, rid: str) -> tuple[FileRow | None, str]:
     return None, "none"
 
 
-BLUEPRINT = "v5"
+def _code_stamp() -> str:
+    """A stamp of the code that reads templates (frames, blueprint, reference): a stored blueprint made by older code is never reused, so a new version of the program always reads the
+    template again (a changed rule must not hide behind a cached reading). The vision reading is repeated with it."""
+    import hashlib as _h
+    from pathlib import Path as _P
+
+    base = _P(__file__).resolve().parent.parent / "core" / "slides"
+    h = _h.sha1()
+    for n in ("frames.py", "blueprint.py", "reference.py"):
+        try:
+            h.update((base / n).read_bytes())
+        except OSError:
+            pass
+    return h.hexdigest()[:8]
+
+
+BLUEPRINT = "v6-" + _code_stamp()
 
 
 def _blueprint_key(sha: str, mode: str) -> str:
@@ -178,8 +194,17 @@ def plan_of(ctx: Context, rid: str, refresh: bool = False) -> dict | None:
             return None
         ctx.store.put(cache, json.dumps(plan, ensure_ascii=False).encode())
     plan = apply_corrections(plan, read_corrections(ctx, sha, mode))
+    mark_shared_headings(plan)
     plan["file"] = {"id": fid, "name": name, "sha": sha}
     return plan
+
+
+def mark_shared_headings(plan: dict) -> None:
+    """A heading that several slides of the template carry ("Executive Summary" on every slide: a copied placeholder) is not a fixed title. Those slides get their own message as heading
+    (`title_free`); a heading that only one slide has stays the template's. Works on the content of any template: nothing is known about particular words."""
+    n = collections.Counter(slug(f["title"]) for f in plan["frames"] if f.get("title") and f["role"] in fr_filled())
+    for f in plan["frames"]:
+        f["title_free"] = bool(f.get("title") and f.get("title_shape") and f["role"] in fr_filled() and n[slug(f["title"])] > 1)
 
 
 # ------------------------------------------------------------------------------------------------------------- sections

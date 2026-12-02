@@ -453,6 +453,11 @@ class Orchestrator:
         generate.build_deck_file(self.ctx, rid)
         return section_order
 
+    def set_deck_choice(self, rid: str, choice: str | None) -> dict:
+        r = slides_service.set_choice(self.ctx, rid, choice)
+        generate.build_deck_file(self.ctx, rid)
+        return r
+
     def deck_preview(self, rid: str) -> dict:
         with self.ctx.db.session() as s:
             get_report(s, rid)

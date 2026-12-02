@@ -154,12 +154,16 @@ def run(ctx: Context, rid: str, ver: int, lang: str, tpl: bytes, data: bytes, pl
             break
         data, kept = data2, kept + d2
         fixed += [f["message"] for f in found]
-    rep = {"looked": False, "rounds": 0, "fixed": fixed, "left": []}
+    rep = {"looked": False, "rounds": 0, "fixed": fixed, "left": [], "why_not": None}
+    if look and not raster.available():
+        rep["why_not"] = "renderer"  # nothing can be drawn here: the vision check and the repair loop cannot run (and the author must be told why)
     if look and raster.available():
         try:
             tpl_pics = _template_pictures(ctx, tpl)
             issues, looked, pics = _look(ctx, rid, lang, tpl, data, plan, None, tpl_pics)
             rep["looked"] = looked
+            if not looked:
+                rep["why_not"] = "model"  # slides were drawn, but no vision model looked at them
             best = (len(issues), data, list(kept), list(fixed), issues)
             for rnd in range(ROUNDS if looked else 0):
                 if not issues:
@@ -180,7 +184,7 @@ def run(ctx: Context, rid: str, ver: int, lang: str, tpl: bytes, data: bytes, pl
                     break
             _, data, kept, fixed, issues = best
             rep["fixed"], rep["left"] = fixed, issues
-        except Exception:  # noqa: BLE001  the loop must never cost the author the deck
-            pass
+        except Exception as e:  # noqa: BLE001  the loop must never cost the author the deck
+            rep["why_not"] = f"error: {e.__class__.__name__}: {str(e)[:160]}"
     ctx.store.put(_key(rid, ver), json.dumps(kept, ensure_ascii=False).encode())
     return data, rep

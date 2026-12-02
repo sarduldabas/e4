@@ -20,6 +20,14 @@ PARTS = re.compile(r"^ppt/(theme/theme\d+|slideMasters/slideMaster\d+|slideLayou
 INHERIT = ("+mn-lt", "+mj-lt", "+mn-ea", "+mj-ea", "+mn-cs", "+mj-cs", "")
 
 
+_CHOICE = {"information": {"information", "info", "zur information", "for information", "zur kenntnisnahme"}, "decision": {"entscheidung", "decision", "zur entscheidung", "for decision", "beschluss", "zur beschlussfassung"}}
+
+
+def _choice_word(text: str) -> str | None:
+    w = " ".join(text.split()).strip("\u2610\u25a1\u2b1c:–- ").lower()
+    return next((k for k, v in _CHOICE.items() if w in v), None)
+
+
 def _canon(data: bytes) -> bytes:
     return etree.tostring(etree.fromstring(data), method="c14n")
 
@@ -71,7 +79,7 @@ def check_frames(template: bytes, deck: bytes, plan: dict | None = None) -> list
     for f, ts in zip(plan["frames"], t_slides):
         if f["role"] == "hidden" and not any(f["regions"]):
             pass
-        title = f["title"] if f.get("title_shape") else ""  # a heading that the layout draws is not a text of the slide
+        title = f["title"] if f.get("title_shape") and not f.get("title_free") else ""  # a heading that the layout draws is not a text of the slide; one that the template repeats on several slides is the slide's message
         found = None
         while pos < len(d_slides):
             cand = d_slides[pos]
@@ -84,7 +92,8 @@ def check_frames(template: bytes, deck: bytes, plan: dict | None = None) -> list
             pos = max(pos, 0)
             continue
         own = {int(r["shape"]) for r in f["regions"]} | {int(i) for i in f.get("notes", [])}  # (a designer's note is taken off the report)
-        own |= {int(f["title_shape"])} if f["role"] == "cover" and f.get("title_shape") else set()
+        own |= {int(f["title_shape"])} if (f["role"] == "cover" or f.get("title_free")) and f.get("title_shape") else set()
+        words = {int(c["label_shape"]): c["kind"] for c in f.get("choices", []) if c.get("label_shape") is not None}  # the tick labels may change their language, not their meaning
         by_id = {int(sh.shape_id): sh for sh in found.shapes}
         for sh in ts.shapes:
             sid = int(sh.shape_id)
@@ -93,6 +102,8 @@ def check_frames(template: bytes, deck: bytes, plan: dict | None = None) -> list
             if sid not in by_id:
                 problems.append(f"slide {f['n']}: '{(sh.text_frame.text[:40] if sh.has_text_frame else sh.name)}' of the template is missing")
             elif sh.has_text_frame and sh.text_frame.text.strip() and " ".join(by_id[sid].text_frame.text.split()) != " ".join(sh.text_frame.text.split()):
+                if sid in words and _choice_word(by_id[sid].text_frame.text) == _choice_word(sh.text_frame.text) == words[sid]:
+                    continue
                 problems.append(f"slide {f['n']}: the template's text '{sh.text_frame.text[:40]}' was changed")
         for r in f["regions"]:
             if r.get("label_shape") and int(r["label_shape"]) not in by_id and r["kind"] in ("text", "table", "chart", "lead") and f["role"] in ("content", "summary", "decision", "sources"):

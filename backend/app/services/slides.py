@@ -244,7 +244,7 @@ def deck_preview(ctx: Context, rid: str) -> dict:
     """The deck as it is now, as pictures of the finished file (one per slide, made by LibreOffice: a close view of PowerPoint, not PowerPoint itself); kept by the content of the file,
     so a deck that has not changed is not drawn again. {"available": False} where pictures cannot be made: the page then shows its own drawing."""
     if not raster.available():
-        return {"available": False, "pages": 0, "digest": ""}
+        return {"available": False, "pages": 0, "digest": "", "why": "renderer", "fix": raster.diagnose()["fix"]}
     built = build_deck_file(ctx, rid)
     data = ctx.store.get(built["key"])
     dg = raster.digest(data)
@@ -286,6 +286,30 @@ def qa_names(data: bytes) -> list[str]:
     return [(sl._element.cSld.get("name") or "") for sl in Presentation(io.BytesIO(data)).slides]
 
 
+def deck_choice(s, rid: str, rep) -> tuple[str, bool]:
+    """Which tick box of the template applies ("information" / "decision"), and whether the author chose it. The author's choice wins; otherwise a decision is the answer when the brief asks for one
+    or the deck has a decision slide with content; otherwise the report is for information."""
+    c = (rep.outline_info or {}).get("choice")
+    if c in ("information", "decision"):
+        return c, True
+    if (rep.decision_requested or "").strip():
+        return "decision", False
+    d = s.query(Slide).filter_by(report_id=rid, version_no=rep.version_no, section_key="_decision").first()
+    return ("decision" if d and (d.spec or {}).get("blocks") else "information"), False
+
+
+def set_choice(ctx: Context, rid: str, choice: str | None) -> dict:
+    with ctx.db.session() as s:
+        r = get_report(s, rid)
+        info = dict(r.outline_info or {})
+        if choice in ("information", "decision"):
+            info["choice"] = choice
+        else:
+            info.pop("choice", None)
+        r.outline_info = info
+        return {"choice": deck_choice(s, rid, r)[0], "chosen": choice in ("information", "decision")}
+
+
 def build_deck_file(ctx: Context, rid: str, full_check: bool = False) -> dict:
     refresh_system_slides(ctx, rid)
     plan = frameplan.plan_of(ctx, rid)
@@ -293,7 +317,7 @@ def build_deck_file(ctx: Context, rid: str, full_check: bool = False) -> dict:
         groups, cover, extras, images, tpl, lang, count = frame_inputs(ctx, rid, plan)
         with ctx.db.session() as s:
             rep = get_report(s, rid)
-            choice = "decision" if (rep.decision_requested or "").strip() else "information"  # the tick box of the template that applies: "Entscheidung" when a decision is asked for
+            choice, _chosen = deck_choice(s, rid, rep)  # the tick box of the template that applies: "Entscheidung" when a decision is asked for or the author chose it
             topic, decision = (rep.topic or rep.title or "").strip(), (rep.decision_requested or "").strip()  # for the places "Topic:" and "Recommendation" of a slide that has nothing of its own for them
         extras = _distinct(extras)
         data = build_frames_pptx(tpl, groups, cover=cover, extras=extras, lang=lang, images=images, plan=plan, choice=choice, topic=topic, decision=decision)
@@ -309,6 +333,7 @@ def build_deck_file(ctx: Context, rid: str, full_check: bool = False) -> dict:
             ver_now = get_report(s, rid).version_no
         data, fin = mend.run(ctx, rid, ver_now, lang, tpl, data, plan, look=full_check)  # mended before the author sees it: patches of earlier rounds, the file's own defects, and (on a new draft) what the pictures show
         specs = [None] * count
+        count = len(qa_names(data))  # the number of slides the FILE has (copies and additional slides included), not the number of sections
         qa_args = (tpl, data, plan, lang, fin)
     else:
         specs, images, tpl, lang = deck_specs(ctx, rid)
@@ -327,7 +352,7 @@ def build_deck_file(ctx: Context, rid: str, full_check: bool = False) -> dict:
         if old:
             s.delete(old)
             s.flush()
-        s.add(Deck(report_id=rid, version_no=ver, key=key, slide_count=len(specs), changes=changes, storyline=storyline))
+        s.add(Deck(report_id=rid, version_no=ver, key=key, slide_count=count if qa_args else len(specs), changes=changes, storyline=storyline))
     if qa_args:  # a deck built inside the author's template is checked against it
         try:
             deckqa.check(ctx, rid, ver, qa_args[3], qa_args[0], qa_args[1], qa_args[2], full=full_check, mended=qa_args[4])
@@ -398,8 +423,8 @@ def deck_view(ctx: Context, rid: str) -> dict:
                            "attention": sum(1 for f in flags if f.claim_id in ids and f.severity in ("blocker", "warning"))})
         undo = s.query(DeckSnapshot).filter_by(report_id=rid).order_by(DeckSnapshot.created_at.desc()).first()
         return {"version": r.version, "state": r.state, "has_file": bool(d), "slides": slides, "theme": theme, "style": clean_style(r.deck_style),
-                "template": tpl.name if tpl else None, "design": {"basis": basis, "name": tpl.name if tpl else None}, "attention": attention(s, rid, ver, slides, titles), "export": {"slides": len(groups), "shared": sum(1 for g in groups if len(g) > 1)},
-                "ai_undo": {"label": undo.label} if undo else None, "template_mode": frame_mode,
+                "template": tpl.name if tpl else None, "design": {"basis": basis, "name": tpl.name if tpl else None}, "attention": attention(s, rid, ver, slides, titles), "export": {"slides": (d.slide_count if frame_mode and d else len(groups)), "shared": sum(1 for g in groups if len(g) > 1)},
+                "ai_undo": {"label": undo.label} if undo else None, "template_mode": frame_mode, "template_choice": dict(zip(("value", "chosen"), deck_choice(s, rid, r))) if frame_mode else None,
                 "template_check": deckqa.stored(ctx, rid, ver) if frame_mode else None}
 
 

@@ -179,7 +179,30 @@ def make_table_notes_template() -> bytes:
     return buf.getvalue()
 
 
-CORPUS = {"blank": make_blank_template, "cto": make_cto_template, "single-box": make_single_box_template, "columns": make_columns_template, "dark-cards": make_dark_cards_template, "placeholders-4x3": make_placeholder_only_43_template, "table-notes": make_table_notes_template}
+def make_repeated_heading_template() -> bytes:
+    """Every content slide carries the same heading (a copied placeholder title) and asks for different things; one slide has its own heading."""
+    prs = _prs()
+    c = prs.slides.add_slide(prs.slide_layouts[0])
+    c.shapes.title.text = "Board Template"
+    c.placeholders[1].text = "[Topic and date]"
+    for label in ("Market", "Cost", "Risks"):
+        sl = prs.slides.add_slide(prs.slide_layouts[5])
+        sl.shapes.title.text = "Executive Summary"
+        tb = sl.shapes.add_textbox(*_fx(0.06, 0.25, 0.88, 0.5))
+        tf = tb.text_frame
+        tf.word_wrap = True
+        tf.paragraphs[0].add_run().text = label
+        tf.add_paragraph().add_run().text = f"[Describe {label.lower()}]"
+    sl = prs.slides.add_slide(prs.slide_layouts[5])
+    sl.shapes.title.text = "Appendix"
+    tb = sl.shapes.add_textbox(*_fx(0.06, 0.25, 0.88, 0.5))
+    tb.text_frame.text = "[Details]"
+    buf = io.BytesIO()
+    prs.save(buf)
+    return buf.getvalue()
+
+
+CORPUS = {"repeated-heading": make_repeated_heading_template, "blank": make_blank_template, "cto": make_cto_template, "single-box": make_single_box_template, "columns": make_columns_template, "dark-cards": make_dark_cards_template, "placeholders-4x3": make_placeholder_only_43_template, "table-notes": make_table_notes_template}
 
 
 def fill_groups(plan: dict, lang: str = "en") -> dict:

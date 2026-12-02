@@ -320,6 +320,15 @@ def order(rid: str, body: OrderIn, request: Request):
     return {"sections": orch(request).reorder_slides(rid, body.sections)}
 
 
+class ChoiceIn(BaseModel):
+    choice: str | None = Field(default=None, pattern="^(information|decision)$")  # null: back to the automatic choice
+
+
+@router.put("/deck/choice", summary="Which tick box of the template applies (Information or Decision); null lets the deck decide from the brief and the content")
+def deck_choice(rid: str, body: ChoiceIn, request: Request):
+    return orch(request).set_deck_choice(rid, body.choice)
+
+
 @router.get("/deck/download", summary="The PowerPoint file of the draft as it is now. Downloading is recorded; there is no separate approval.")
 def download(rid: str, request: Request):
     name, data = orch(request).deck_file(rid)
