@@ -4,3 +4,4 @@ pydantic>=2.6
 openai>=1.99
 azure-identity>=1.17
 anthropic>=0.60
+pillow>=10.0  # only the check-vision script draws a test picture with it
