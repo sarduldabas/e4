@@ -85,25 +85,72 @@ def _footer(slide, n: int) -> None:
         _note(slide, x, 0.94, 0.2, 0.04, t)
 
 
-def _badges(slide) -> None:
+def _badges(slide, boxes: str = "shape") -> None:
+    """Two grey boxes "Information" / "Entscheidung" with a small white square at the right end of each (to be ticked by the author)."""
     for x, t in ((0.62, "Information"), (0.79, "Entscheidung")):
-        ex, ey, ew, eh = _fx(x, 0.05, 0.15, 0.05)
+        ex, ey, ew, eh = _fx(x, 0.05, 0.15, 0.055)
         sh = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Emu(ex), Emu(ey), Emu(ew), Emu(eh))
+        sh.fill.solid()
+        sh.fill.fore_color.rgb = RGBColor(0xC8, 0xC8, 0xCC)
+        sh.line.color.rgb = RGBColor(0x30, 0x30, 0x50)
         sh.text_frame.text = t
-        sh.text_frame.paragraphs[0].runs[0].font.size = Pt(12)
+        sh.text_frame.paragraphs[0].runs[0].font.size = Pt(20)
+        sh.text_frame.paragraphs[0].runs[0].font.color.rgb = RGBColor(0x20, 0x20, 0x30)
+        side = int(W * 0.022)
+        bx, by = ex + ew - side - int(W * 0.004), ey + (eh - side) // 2
+        if boxes == "placeholder":  # the tick box is a small empty text placeholder, as in the company template
+            sid = max([int(i) for i in slide.shapes._spTree.xpath("//p:cNvPr/@id")] + [1]) + 1
+            slide.shapes._spTree.append(etree.fromstring(_sp_xml(sid, f"Tick {t}", bx, by, side, side, 20 + int(x * 10))))
+            continue
+        box = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Emu(bx), Emu(by), Emu(side), Emu(side))
+        box.fill.solid()
+        box.fill.fore_color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
+        box.line.color.rgb = RGBColor(0x30, 0x30, 0x50)
 
 
-def make_cto_template() -> bytes:
+def _car_png() -> bytes:
+    from PIL import Image, ImageDraw
+
+    im = Image.new("RGB", (1600, 900), (60, 50, 70))
+    d = ImageDraw.Draw(im)
+    d.rectangle((0, 560, 1600, 900), fill=(90, 80, 90))
+    d.rounded_rectangle((820, 420, 1500, 700), radius=60, fill=(170, 30, 40))
+    d.ellipse((900, 600, 1040, 740), fill=(30, 30, 30))
+    out = io.BytesIO()
+    im.save(out, "PNG")
+    return out.getvalue()
+
+
+def _cover_picture(prs, layout, slide, where: str) -> None:
+    """The full-bleed picture of the cover, on the LAYOUT (as in the company template) or on the slide itself."""
+    part = layout.part if where == "layout" else slide.part
+    _, rid = part.get_or_add_image_part(io.BytesIO(_car_png()))
+    xml = (f'<p:pic {NS}><p:nvPicPr><p:cNvPr id="95" name="Car"/><p:cNvPicPr/><p:nvPr userDrawn="1"/></p:nvPicPr><p:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill>'
+           f'<p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{W}" cy="{H}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>')
+    tree = (layout if where == "layout" else slide).shapes._spTree
+    tree.insert(2, etree.fromstring(xml))
+
+
+def make_cto_template(car: str = "layout", boxes: str = "shape") -> bytes:
     prs = Presentation()
     prs.slide_width, prs.slide_height = Emu(W), Emu(H)
     cover_l, title_only, blank = prs.slide_layouts[0], prs.slide_layouts[5], prs.slide_layouts[6]
     _layout_text(blank, int(W * 0.06), int(H * 0.05), int(W * 0.5), int(H * 0.08), "Executive Summary")
     s1 = prs.slides.add_slide(cover_l)
+    _cover_picture(prs, cover_l, s1, car)
     s1.shapes.title.text = "Template CTO"
     s1.placeholders[1].text = "[Subtitle]"
+    fr = s1.shapes.add_shape(MSO_SHAPE.RECTANGLE, Emu(int(W * 0.05)), Emu(int(H * 0.28)), Emu(int(W * 0.9)), Emu(int(H * 0.52)))  # the white frame over the picture
+    fr.fill.background()
+    fr.line.color.rgb = RGBColor(255, 255, 255)
+    cl = s1.shapes.add_textbox(Emu(int(W * 0.7)), Emu(int(H * 0.68)), Emu(int(W * 0.22)), Emu(int(H * 0.05)))
+    cr = cl.text_frame.paragraphs[0].add_run()
+    cr.text = "Einstufung: VERTRAULICH"
+    cr.font.size = Pt(14)
+    cr.font.color.rgb = RGBColor(255, 255, 255)
     # 2: executive summary without picture
     s2 = prs.slides.add_slide(blank)
-    _badges(s2)
+    _badges(s2, boxes)
     _container(s2, 0.06, 0.15, 0.88, 0.06, "Topic:")
     _ph(s2, 0.15, 0.158, 0.77, 0.045, 10)
     _container(s2, 0.06, 0.24, 0.88, 0.38, "Situation/Options:")
@@ -113,7 +160,7 @@ def make_cto_template() -> bytes:
     _footer(s2, 2)
     # 3: the same with a picture, marked optional
     s3 = prs.slides.add_slide(blank)
-    _badges(s3)
+    _badges(s3, boxes)
     _container(s3, 0.06, 0.15, 0.88, 0.06, "Topic:")
     _ph(s3, 0.15, 0.158, 0.77, 0.045, 10)
     _container(s3, 0.06, 0.24, 0.45, 0.38, "Situation/Options:")

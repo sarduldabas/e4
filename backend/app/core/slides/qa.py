@@ -4,6 +4,8 @@
   prompts  no instruction text of the template ("[Describe the situation]") is left in the deck
   pixels   the rendered deck is identical to the rendered template everywhere outside the places to write (a lost footer, a moved logo, text that runs out of its place)
   boxes    a place that holds text that does not fit it (estimated from the text and the font size; the picture check is the second opinion)
+  order    the cover is the first slide, the template's slides follow in their order, no slide is there twice, additional slides sit on a plain layout of the template (never on the cover's picture)
+  type     nothing the report wrote is set smaller than 12 pt, and no tick box carries more than its mark
 
 `inspect(template, deck, plan)` returns {"ok", "score", "issues": [{"kind", "slide", "message"}], "checked": [...]}; the pixel check is skipped (and said so) when no renderer is installed.
 """
@@ -16,6 +18,7 @@ from pptx import Presentation
 from pptx.enum.shapes import PP_PLACEHOLDER
 
 from . import fidelity, frames, raster
+from .textfit import FLOOR_PT
 
 PIXEL_LIMIT = 0.004  # share of the pixels outside the places that may differ (anti-aliasing, a slide number)
 
@@ -31,11 +34,16 @@ def prompt_leftovers(template: bytes, deck: bytes, plan: dict) -> list[dict]:
     keep = {_norm(sh.text_frame.text) for i, s in enumerate(Presentation(io.BytesIO(template)).slides) for sh in s.shapes
             if sh.has_text_frame and (i, int(sh.shape_id)) not in own}  # a text the template shows as it is (not a place to write)
     prompts = {p for p in prompts if p and p not in keep}
+    long_prompts = [p for p in prompts if len(p) >= 25]
     out = []
     for i, s in enumerate(Presentation(io.BytesIO(deck)).slides, 1):
         for sh in s.shapes:
-            if sh.has_text_frame and _norm(sh.text_frame.text) in prompts:
-                out.append({"kind": "prompt", "slide": i, "message": f"The prompt text '{_norm(sh.text_frame.text)[:60]}' of the template is still on the slide."})
+            if not sh.has_text_frame:
+                continue
+            t = _norm(sh.text_frame.text)
+            hit = t if t in prompts else next((p for p in long_prompts if p in t), None)  # the whole text, or a long prompt inside a longer text
+            if hit:
+                out.append({"kind": "prompt", "slide": i, "message": f"The prompt text '{hit[:60]}' of the template is still on the slide."})
     return out
 
 
@@ -115,12 +123,98 @@ def overfull(deck: bytes) -> list[dict]:
     return out
 
 
+# ------------------------------------------------------------------------------------------------------------- the structure of the deck
+def _names(deck: bytes) -> list[str]:
+    return [(sl._element.cSld.get("name") or "") for sl in Presentation(io.BytesIO(deck)).slides]
+
+
+def _digest(sl) -> str:
+    """What a slide shows: layout, shapes with their place, texts and pictures."""
+    import hashlib
+
+    h = hashlib.sha1(sl.slide_layout.name.encode())
+    for sh in sl.shapes:
+        h.update(f"{sh.shape_type}|{sh.left}|{sh.top}|{sh.width}|{sh.height}|".encode())
+        if sh.has_text_frame:
+            h.update(_norm(sh.text_frame.text).encode())
+        if sh.shape_type == 13:
+            try:
+                h.update(sh.image.sha1.encode())
+            except Exception:  # noqa: BLE001
+                pass
+        if getattr(sh, "has_table", False) and sh.has_table:
+            h.update("|".join(c.text for r in sh.table.rows for c in r.cells).encode())
+    return h.hexdigest()
+
+
+def structure(template: bytes, deck: bytes, plan: dict) -> list[dict]:
+    """Order and uniqueness of the slides, and the layout the additional slides sit on."""
+    out: list[dict] = []
+    prs = Presentation(io.BytesIO(deck))
+    slides = list(prs.slides)
+    names = [(s._element.cSld.get("name") or "") for s in slides]
+    tags = [n for n in names if n.startswith("frr:")]
+    if not tags:
+        return out  # a deck built before the slides were tagged: only the other checks apply
+    if plan["frames"] and plan["frames"][0]["role"] == "cover" and names[0] != "frr:f1:p1":
+        out.append({"kind": "order", "slide": 1, "message": "The first slide is not the template's cover."})
+    last = 0
+    for i, n in enumerate(names, 1):
+        if n.startswith("frr:f"):
+            fn = int(n.split(":")[1][1:])
+            if fn < last:
+                out.append({"kind": "order", "slide": i, "message": f"Slide {i} comes from the template's slide {fn}, which belongs before the slides already shown."})
+            last = max(last, fn)
+    present = {int(n.split(":")[1][1:]) for n in names if n.startswith("frr:f")}
+    for f in plan["frames"]:
+        if f["n"] not in present:
+            out.append({"kind": "order", "slide": None, "message": f"The template's slide {f['n']} is missing from the deck."})
+    # the layouts the additional slides may sit on: those of the template's own content slides, without a picture
+    tpl_slides = list(Presentation(io.BytesIO(template)).slides)
+    content_layouts = {tpl_slides[i].slide_layout.name for i, f in enumerate(plan["frames"]) if f["role"] in ("content", "summary", "decision", "sources") and i < len(tpl_slides)}
+    seen: dict[str, int] = {}
+    for i, (sl, n) in enumerate(zip(slides, names), 1):
+        if n.startswith("frr:x"):
+            lay = sl.slide_layout
+            if lay.name not in content_layouts or any(sh.shape_type == 13 for sh in lay.shapes):
+                out.append({"kind": "order", "slide": i, "message": f"The additional slide {i} sits on the layout '{lay.name}', which is not one of the template's content layouts."})
+        d = _digest(sl)
+        if d in seen and not (n.endswith(":p1") and names[seen[d] - 1].endswith(":p1")):  # two untouched slides of the template may look alike; copies may not
+            out.append({"kind": "duplicate", "slide": i, "message": f"Slide {i} is a copy of slide {seen[d]}."})
+        seen.setdefault(d, i)
+    return out
+
+
+def type_issues(template: bytes, deck: bytes, plan: dict) -> list[dict]:
+    """Text the report wrote that is too small, and tick boxes that hold more than their mark."""
+    W, H = plan["size"]
+    fixed = {_norm(sh.text_frame.text) for s in Presentation(io.BytesIO(template)).slides for sh in s.shapes if sh.has_text_frame}
+    out: list[dict] = []
+    for i, s in enumerate(Presentation(io.BytesIO(deck)).slides, 1):
+        small = 0
+        for sh in s.shapes:
+            if not (sh.has_text_frame and _norm(sh.text_frame.text)) or _norm(sh.text_frame.text) in fixed:
+                continue
+            if frames._tiny(sh, W, H) and len(_norm(sh.text_frame.text)) > 2:
+                out.append({"kind": "type", "slide": i, "message": f"The small box '{_norm(sh.text_frame.text)[:30]}…' holds text; it is a tick box or a dot."})
+                continue
+            for p in sh.text_frame.paragraphs:
+                for r in p.runs:
+                    if r.text.strip() and r.font.size is not None and r.font.size.pt < FLOOR_PT - 0.01:
+                        small += 1
+        if small:
+            out.append({"kind": "type", "slide": i, "message": f"Text on slide {i} is set smaller than {FLOOR_PT} pt."})
+    return out
+
+
 def inspect(template: bytes, deck: bytes, plan: dict, pixels: bool = True) -> dict:
     issues: list[dict] = [{"kind": "shapes", "slide": None, "message": m} for m in fidelity.check_frames(template, deck)]
     issues += prompt_leftovers(template, deck, plan)
+    issues += structure(template, deck, plan)
+    issues += type_issues(template, deck, plan)
     px = pixel_diff(template, deck, plan) if pixels else None
     issues += px or []
     issues += overfull(deck)
-    checked = ["shapes", "prompts", "boxes"] + (["pixels"] if px is not None else [])
+    checked = ["shapes", "prompts", "boxes", "order", "type"] + (["pixels"] if px is not None else [])
     score = max(0.0, 1.0 - 0.1 * len(issues))
     return {"ok": not issues, "score": round(score, 2), "issues": issues, "checked": checked}

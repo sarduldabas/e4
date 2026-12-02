@@ -5,11 +5,11 @@ import copy
 import json
 import re
 
-from ..core.slides import raster
+from ..core.slides import qa, raster
 from ..core.slides.view import of as template_view
 from ..core.slides import build_frames_pptx, build_pptx, claim_ids_of, clean_style, merge, normalise, numbers_not_in, pack_plan, parse_numbers, scrub, theme_of
 from ..core.slides.spec import bad_numbers, block_numbers
-from . import assets as assets_svc, deckqa, frameplan
+from . import assets as assets_svc, deckqa, frameplan, mend
 from ..models import Asset, Calculation, Claim, Deck, DeckSnapshot, Evidence, FileRow, Flag, Report, SectionDraft, Slide, Source
 from .ctx import Context, NotFound, StateError, current_claims, draft_of, get_report, log_event, outline, require_state
 from .numbers import allowed_numbers, section_numbers
@@ -217,7 +217,8 @@ def frame_inputs(ctx: Context, rid: str, plan: dict) -> tuple[dict[int, list[dic
             if k == "_title":
                 cover = sp
             elif k in fmap:
-                groups.setdefault(fmap[k], []).append(sp)
+                if not sp.get("gap") or x.user_edited:  # no content for this slide of the template: it stays as the template has it, with a marker where the text goes (until the author writes into it)
+                    groups.setdefault(fmap[k], []).append(sp)
             elif k in ("_summary", "_decision", "_sources"):
                 if k in sysf:
                     groups.setdefault(sysf[k], []).append(sp)
@@ -267,14 +268,46 @@ def deck_preview_page(ctx: Context, rid: str, digest: str, n: int) -> bytes:
     return ctx.store.get(key)
 
 
+def _distinct(extras: list) -> list:
+    """Additional slides without the ones that are the same slide twice."""
+    seen, out = set(), []
+    for after, sp in extras:
+        k = json.dumps([after, sp.get("title"), sp.get("blocks"), sp.get("fills")], sort_keys=True, default=str)
+        if k not in seen:
+            seen.add(k)
+            out.append((after, sp))
+    return out
+
+
+def qa_names(data: bytes) -> list[str]:
+    from pptx import Presentation
+    import io
+
+    return [(sl._element.cSld.get("name") or "") for sl in Presentation(io.BytesIO(data)).slides]
+
+
 def build_deck_file(ctx: Context, rid: str, full_check: bool = False) -> dict:
     refresh_system_slides(ctx, rid)
     plan = frameplan.plan_of(ctx, rid)
     if plan:  # the template's own slides are the deck: all of them stay, filled in place (core/slides/render_frames.py)
         groups, cover, extras, images, tpl, lang, count = frame_inputs(ctx, rid, plan)
-        data = build_frames_pptx(tpl, groups, cover=cover, extras=extras, lang=lang, images=images, plan=plan)
+        with ctx.db.session() as s:
+            choice = "decision" if (get_report(s, rid).decision_requested or "").strip() else "information"  # the tick box of the template that applies: "Entscheidung" when a decision is asked for
+        extras = _distinct(extras)
+        data = build_frames_pptx(tpl, groups, cover=cover, extras=extras, lang=lang, images=images, plan=plan, choice=choice)
+        for _ in range(2):  # a finding the build can mend itself is mended before the author sees the deck: an additional slide that is a copy of another goes
+            bad = {int(i["slide"]) for i in qa.structure(tpl, data, plan) if i["kind"] == "duplicate" and i.get("slide")}
+            names = qa_names(data)
+            drop = {int(names[i - 1].split(":x")[1]) - 1 for i in bad if i - 1 < len(names) and names[i - 1].startswith("frr:x")}
+            if not drop:
+                break
+            extras = [e for k, e in enumerate(extras) if k not in drop]
+            data = build_frames_pptx(tpl, groups, cover=cover, extras=extras, lang=lang, images=images, plan=plan, choice=choice)
+        with ctx.db.session() as s:
+            ver_now = get_report(s, rid).version_no
+        data, fin = mend.run(ctx, rid, ver_now, lang, tpl, data, plan, look=full_check)  # mended before the author sees it: patches of earlier rounds, the file's own defects, and (on a new draft) what the pictures show
         specs = [None] * count
-        qa_args = (tpl, data, plan, lang)
+        qa_args = (tpl, data, plan, lang, fin)
     else:
         specs, images, tpl, lang = deck_specs(ctx, rid)
         with ctx.db.session() as s:
@@ -295,7 +328,7 @@ def build_deck_file(ctx: Context, rid: str, full_check: bool = False) -> dict:
         s.add(Deck(report_id=rid, version_no=ver, key=key, slide_count=len(specs), changes=changes, storyline=storyline))
     if qa_args:  # a deck built inside the author's template is checked against it
         try:
-            deckqa.check(ctx, rid, ver, qa_args[3], qa_args[0], qa_args[1], qa_args[2], full=full_check)
+            deckqa.check(ctx, rid, ver, qa_args[3], qa_args[0], qa_args[1], qa_args[2], full=full_check, mended=qa_args[4])
         except Exception:  # noqa: BLE001  a failing check must never cost the author the deck
             pass
     return {"key": key, "slides": len(specs)}
@@ -486,7 +519,7 @@ def compute_revision(ctx: Context, rid: str, instruction: str, *, sid: str | Non
         new["style"] = keep_style
         extras = [{**e, "style": keep_style} for e in extras]
     needs = list(out.get("needs", [])) + [_t(lang, f"Nicht übernommen (Zahl nicht in den Belegen): {m}", f"Not applied (number not in the evidence): {m}") for m in removed]
-    return {"before": before, "new": new, "extras": extras, "summary": out.get("summary", ""), "needs": needs, "warnings": warnings, "mode": env.get("mode"), "changed": new != before or bool(extras)}
+    return {"before": before, "new": new, "extras": extras, "summary": out.get("summary", ""), "needs": needs, "warnings": warnings, "mode": env.get("mode"), "changed": new != {k: v for k, v in before.items() if k != "gap"} or bool(extras)}
 
 
 def _run_editor(ctx: Context, rid: str, payload: dict) -> dict:

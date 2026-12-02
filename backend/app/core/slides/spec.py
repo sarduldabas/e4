@@ -226,6 +226,8 @@ def normalise(spec: dict, lang: str = "de") -> tuple[dict, list[str]]:
         out["fills_sig"] = spec.get("fills_sig") or blocks_sig(blocks)
     if (st := clean_slide_style(spec.get("style"))):
         out["style"] = st
+    if spec.get("gap"):
+        out["gap"] = True  # a slide of the template with nothing supported to say yet: the deck shows a marker in its place, not a made-up text
     return out, warnings
 
 

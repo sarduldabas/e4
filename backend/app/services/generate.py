@@ -103,7 +103,7 @@ def run_generate(ctx: Context, rid: str, prog: Progress, only: list[str] | None 
                                                                     "source": srcs.get(a.source_id, ""), "origin": a.origin or "", "pinned": a.user_choice == "use"} for a in assets]},
                                      "instruction": " ".join(x for x in ((instructions or {}).get(o.key), standing.get(o.key)) if x) or None,
                                      "previous_slides": prev if (instructions or {}).get(o.key) else []}})
-        gaps = [(o.key, o.title, (o.purpose or "").strip()) for o in secs if not approved[o.key] and o.key not in have]  # no supported finding and no slide yet: the draft shows the gap instead of leaving it out
+        gaps = [(o.key, o.title, (o.purpose or "").strip(), bool(o.frame)) for o in secs if not approved[o.key] and o.key not in have]  # no supported finding and no slide yet: the draft shows the gap instead of leaving it out
         keep_summary = {x.section_key: x for x in s.query(Slide).filter_by(report_id=rid, version_no=ver).all() if x.section_key in ("_summary", "_decision") and x.user_edited}
         all_claims = [c for o in all_secs for c in approved[o.key]]
         all_allowed = allowed_numbers(all_claims, led.ev, led.calcs)
@@ -136,7 +136,11 @@ def run_generate(ctx: Context, rid: str, prog: Progress, only: list[str] | None 
         for key, specs in pool.map(run_one, work):
             results[key] = specs
 
-    for g_key, g_title, g_purpose in gaps:
+    for g_key, g_title, g_purpose, g_frame in gaps:
+        if g_frame:  # a slide of the template without a supported finding: its place shows one short marker (the template's own prompt and the section's purpose are instructions, not content)
+            mark = _t(lang, "Offen – hierzu liegt noch kein belegter Inhalt vor.", "Open – no supported content for this yet.")
+            results[g_key] = [{"layout": "text-callout", "kind": "content", "title": g_title, "gap": True, "blocks": [{"slot": "callout", "type": "callout", "title": _t(lang, "Noch offen", "Still open"), "text": mark}]}]
+            continue
         note = _t(lang, "Noch keine belegten Aussagen. Material oder einen Link ergänzen und diesen Abschnitt neu recherchieren.", "No supported findings yet. Add material or a link and research this section again.")
         # a callout, not bullets: every bullet of the draft cites a finding, and this slide has none. The section's purpose stays visible as its title line.
         results[g_key] = [{"layout": "text-callout", "kind": "content", "title": g_title, "blocks": [{"slot": "callout", "type": "callout", "title": _t(lang, "Noch offen", "Still open"),

@@ -121,7 +121,7 @@ def d_current():
     xs = [i * (bw + gap) for i in range(5)]
     items = [("You", ["Web browser"], colors.white, LINE), ("Front end", ["React web page", "port 5173"], SKY, BLUE),
              ("Backend", ["FastAPI, port 8001", "workflow, files, slides, PowerPoint"], SKY, BLUE),
-             ("Agents service", ["FastAPI, port 8002", "23 agents with their prompts"], SKY, BLUE), ("Azure Foundry", ["language and vision models, web search"], GREENBG, GREEN)]
+             ("Agents service", ["FastAPI, port 8002", "24 agents with their prompts"], SKY, BLUE), ("Azure Foundry", ["language and vision models, web search"], GREENBG, GREEN)]
     for x, (t, ls, f, s) in zip(xs, items): box(d, x, y, bw, h, t, ls, fill=f, stroke=s)
     for i, lab in enumerate(["HTTPS", "REST", "REST", "HTTPS"]):
         arrow(d, xs[i] + bw + 1, y + h / 2, xs[i + 1] - 1, y + h / 2, lab, both=True, loff=(0, 4))
@@ -281,7 +281,7 @@ def build():
     s += [table([["Part", "What it is", "What it does"],
                  ["Front end", "React web page (Vite), port 5173", "Everything the author sees: brief, structure, collecting, draft with slide preview, Ask AI, versions, agent log. German and English."],
                  ["Backend", "Python FastAPI, port 8001", "The workflow: it runs the stages in order, keeps the data, reads documents (Word, PowerPoint, Excel, PDF, images), builds the slides and the PowerPoint file, records every step in a log."],
-                 ["Agents service", "Python FastAPI, port 8002", "Holds the 23 agents. Each agent is one job with its own instructions and a fixed answer format. It calls the models in Azure Foundry. Stores nothing."],
+                 ["Agents service", "Python FastAPI, port 8002", "Holds the 24 agents. Each agent is one job with its own instructions and a fixed answer format. It calls the models in Azure Foundry. Stores nothing."],
                  ["Azure Foundry", "Microsoft cloud service", "The language and vision models, and the web search tool. Reached with your Azure account (Entra ID); no key is stored."],
                  ["Data", "SQLite file + a folder", "Reports, claims with their quotes, calculations, slides, versions, log. Uploaded files, extracted pictures and generated PowerPoint files."]],
                 [0.15, 0.27, 0.58])]
@@ -306,7 +306,7 @@ def build():
                  ["5  Refine and export", "Ask AI changes a slide, a section or the whole deck from plain words (text, depth, colours, tables, pictures) and can be undone. \"Start new version\" keeps the earlier PowerPoint. The author downloads the .pptx."]],
                 [0.19, 0.81]),
           Spacer(1, 5), P("Every change and decision is recorded in a log (the Agent log page), so it can be shown later how a number or a slide came about.", SMALL)]
-    s += [PageBreak(), H("4  The 23 agents", H1)]
+    s += [PageBreak(), H("4  The 24 agents", H1)]
     rows = [["Agent", "Size", "What it does"],
             ["brief", "small", "Scores the brief, says what is missing, asks up to three optional questions."],
             ["template-analyst", "strong", "Works out the report structure from a template, an earlier report, both, or the topic."],

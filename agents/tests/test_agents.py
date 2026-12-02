@@ -56,9 +56,9 @@ def test_each_call_is_recorded_under_the_deployment_of_its_tier():
 
 def test_registry_has_the_pipeline_agents_with_unique_ids():
     reg = build_registry()
-    assert len(reg) == 23 and set(reg) == {"analysis-planner",
+    assert len(reg) == 24 and set(reg) == {"analysis-planner",
         "brief", "template-analyst", "interviewer", "source-planner", "source-screener", "web-researcher", "evidence-extractor",
-        "asset-curator", "section-analyst", "verifier", "red-team", "slide-writer", "feedback-interpreter", "document-reader", "web-search", "storyline-architect", "slide-editor", "asset-analyst", "edit-planner", "picture-placer", "template-reader", "deck-inspector"}
+        "asset-curator", "section-analyst", "verifier", "red-team", "slide-writer", "feedback-interpreter", "document-reader", "web-search", "storyline-architect", "slide-editor", "asset-analyst", "edit-planner", "picture-placer", "template-reader", "deck-inspector", "deck-repairer"}
     for a in reg.values():
         assert "JSON Schema" in a.system_prompt() and a.id in a.info()["endpoint"]
 
@@ -212,7 +212,7 @@ def test_http_envelope_and_validation():
     client = TestClient(create_app(Settings(agent_mode="rules")))
     agents = client.get("/v1/agents").json()
     assert {a["id"] for a in agents if a["status"] == "available"} >= {"brief", "verifier", "red-team", "feedback-interpreter"}
-    assert len(agents) == 23 and sum(a["id"] == "brief" for a in agents) == 1
+    assert len(agents) == 24 and sum(a["id"] == "brief" for a in agents) == 1
     r = client.post("/v1/agents/template-analyst/run", json={"lang": "en", "topic": "x"})
     body = r.json()
     assert r.status_code == 200 and body["mode"] == "rules" and len(body["output"]["sections"]) == 5

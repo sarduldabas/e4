@@ -212,6 +212,50 @@ def _free_area(slide, title, regions_shapes: set, W: int, H: int) -> list[int]:
     return [left, y0, width, max(int(H * 0.1), y1 - y0)]
 
 
+
+TINY_W, TINY_H = 0.06, 0.025  # a place to write is at least this share of the slide wide and high; anything smaller (a tick box, a bullet dot, a logo slot) is never written into
+CHOICE_INFO = re.compile(r"^\W*(zur\s+)?(information|kenntnis(nahme)?|for\s+information|information\s+only)\W*$", re.I)
+CHOICE_DECISION = re.compile(r"^\W*(zur\s+)?(entscheidung|decision|for\s+decision|beschluss|genehmigung|approval)\W*$", re.I)
+TICK_GLYPHS = ("\u2610", "\u25a1", "\u2b1c")  # ballot box, white square
+
+
+def _tiny(sh, W: int, H: int) -> bool:
+    """A shape too small to hold writing: narrow, or a small near-square (tick boxes, dots)."""
+    if sh.width is None or sh.height is None:
+        return False
+    w, h = int(sh.width), int(sh.height)
+    return w < W * TINY_W or h < H * TINY_H or (max(w, h) < W * 0.07 and 0.5 < w / max(h, 1) < 2.0)
+
+
+def _choices(shapes: list, W: int, H: int) -> list[dict]:
+    """Tick boxes beside a short choice label ("Information", "Entscheidung"): the author ticks the one that applies.
+    [{kind: information | decision, label, label_shape, box_shape (None when the box is a glyph in the label's own text)}]"""
+    out: list[dict] = []
+    flat = [sh for sh in shapes if sh.width is not None and sh.height is not None and sh.shape_type != MSO_SHAPE_TYPE.GROUP]
+    for lab in flat:
+        if not (getattr(lab, "has_text_frame", False) and lab.has_text_frame):
+            continue
+        raw = _text(lab)
+        bare = raw.strip(" ".join(TICK_GLYPHS) + " \t")
+        kind = "information" if CHOICE_INFO.match(bare) else "decision" if CHOICE_DECISION.match(bare) else None
+        if not kind or _words(bare) > 4:
+            continue
+        glyph = any(g in raw for g in TICK_GLYPHS)
+        near = []
+        for sq in flat:
+            if sq is lab or not _tiny(sq, W, H) or (getattr(sq, "has_text_frame", False) and sq.has_text_frame and _text(sq) and _text(sq) not in TICK_GLYPHS):
+                continue
+            cx, cy = int(sq.left) + int(sq.width) // 2, int(sq.top) + int(sq.height) // 2
+            slack = int(W * 0.04)
+            if int(lab.left) - slack <= cx <= int(lab.left) + int(lab.width) + slack and int(lab.top) - slack <= cy <= int(lab.top) + int(lab.height) + slack:
+                near.append((abs(cx - (int(lab.left) + int(lab.width))), sq))
+        if near:
+            out.append({"kind": kind, "label": bare, "label_shape": int(lab.shape_id), "box_shape": int(min(near, key=lambda x: x[0])[1].shape_id)})
+        elif glyph:
+            out.append({"kind": kind, "label": bare, "label_shape": int(lab.shape_id), "box_shape": None})
+    return out
+
+
 def _classify(slide, idx: int, n: int, ctx: dict, mode: str) -> dict:
     W, H = ctx["W"], ctx["H"]
     layout_name = slide.slide_layout.name or ""
@@ -244,7 +288,7 @@ def _classify(slide, idx: int, n: int, ctx: dict, mode: str) -> dict:
             add_region(sh, "chart")
             continue
         if t == PP_PLACEHOLDER.PICTURE:
-            add_region(sh, "image", placeholder=True)
+            (statics.append(sh) if _tiny(sh, W, H) else add_region(sh, "image", placeholder=True))
             continue
         if sh.shape_type == MSO_SHAPE_TYPE.PICTURE:
             big = (sh.width * sh.height) > W * H * 0.12
@@ -257,6 +301,9 @@ def _classify(slide, idx: int, n: int, ctx: dict, mode: str) -> dict:
             statics.append(sh)
             continue
         txt = _text(sh)
+        if _tiny(sh, W, H):  # a tick box, a dot: never a place to write (the tick boxes are read as choices below)
+            statics.append(sh)
+            continue
         if t in BODIES:
             if is_prompt(txt) or mode == "previous":
                 prompt = txt or layout_prompt(sh)
@@ -342,7 +389,8 @@ def _classify(slide, idx: int, n: int, ctx: dict, mode: str) -> dict:
     if role not in ("content", "summary", "decision", "sources"):
         regions, region_ids = [], set()  # these slides stay as they are (the cover gets its title and subtitle by position, not by region)
     free = _free_area(slide, title, region_ids, W, H) if role in ("content", "summary", "decision", "sources") else None
-    return {"n": idx + 1, "role": role, "title": ttext, "title_shape": int(title.shape_id) if title is not None else None, "layout": layout_name, "hidden": hidden,
+    choices = _choices(shapes, W, H) if role in ("content", "summary", "decision", "sources") else []
+    return {"n": idx + 1, "choices": choices, "role": role, "title": ttext, "title_shape": int(title.shape_id) if title is not None else None, "layout": layout_name, "hidden": hidden,
             "regions": regions, "free": free, "drops": drops, "static_words": static_words, "pictures": pics, "key": None}
 
 
