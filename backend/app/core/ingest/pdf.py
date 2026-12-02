@@ -83,7 +83,6 @@ def read_pdf(data: bytes, opts: Options | None = None) -> Parsed:
     if skipped_need:
         p.warnings.append(f"pages without readable text were not sent to the vision model (limit {opts.max_vision_pages}): {_ranges(skipped_need)}")
     keys: dict[int, str] = {}
-    page_images: dict[int, tuple | None] = {}
     for i in chosen:
         page = doc[i]
         try:
@@ -98,8 +97,7 @@ def read_pdf(data: bytes, opts: Options | None = None) -> Parsed:
         reason = flags[i][0]
         key = f"p{i + 1}"
         keys[i] = key
-        p.vision.append(VisionTask(key, f"S. {i + 1}", jpg, reason, hint=meta.get("title", ""), existing_text=pages[i][:1500]))
-        page_images[i] = (jpg, pil.width, pil.height) if reason == "figure" and len(jpg) > 20_000 else None
+        p.vision.append(VisionTask(key, f"S. {i + 1}", jpg, reason, hint=meta.get("title", ""), existing_text=pages[i][:1500], page=i + 1))
 
     for i, t in enumerate(pages):
         reason = flags[i][0]
@@ -116,16 +114,15 @@ def read_pdf(data: bytes, opts: Options | None = None) -> Parsed:
     if unread:
         p.warnings.append(f"no text on pages {_ranges(unread)} (scanned) and no vision model was used")
 
-    try:  # the figures themselves, cut out of their pages; a figure page without a found figure keeps its whole-page picture
-        figs = pdf_figures(doc, pages, opts)
+    # The figures themselves, cut out of their pages. A page that is only a picture of a page (scan, photo of a page) has no figures to cut by code: the vision
+    # model reads it and names the figure regions on it (document-reader "figures"); they are cut out afterwards at full resolution. A whole page is never a figure.
+    page_like = {i for i, (r, _) in enumerate(flags) if r in ("scanned", "garbled")}
+    try:
+        figs = pdf_figures(doc, pages, opts, skip=page_like)
     except Exception as e:  # noqa: BLE001
         figs = []
         p.warnings.append(f"figures could not be cut out ({e.__class__.__name__})")
     p.images += figs
-    have = {im.locator for im in figs}
-    for i, v in page_images.items():
-        if v and f"S. {i + 1}" not in have:
-            p.images.append(Image(v[0], "jpg", v[1], v[2], "", f"S. {i + 1}"))
     p.stats["figures"] = len(p.images)
     _tables(data, pages, p, opts)
     first = next((t for t in pages if t), "")

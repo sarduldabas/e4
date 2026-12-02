@@ -133,3 +133,34 @@ def test_a_box_the_author_marks_as_not_a_place_stays_out_in_the_next_proposal(ma
     assert len(first["sections"]) == len(again["sections"])
     desc = lambda out: next(s for s in out["sections"] if s["frame"]["n"] == 4)["frame"]["describe"]  # noqa: E731
     assert desc(first).count("[r") == desc(again).count("[r") + 1
+
+
+def test_the_finished_reading_is_checked_by_a_second_look_that_can_correct_it_and_names_its_gaps():
+    """First look = the reader; second look = the same reader as reviewer of the finished reading (frames drawn on the picture). Its corrections are applied and recorded."""
+    from types import SimpleNamespace
+
+    n, missed = 4, 3  # a box of the risk slide that the program did not take as a place
+    base = frames.analyse(CTO)
+    assert missed not in [r["shape"] for r in base["frames"][n - 1]["regions"]]
+    calls = []
+
+    class Runner:
+        def run_env(self, agent, payload, report_id=None):
+            calls.append(payload.get("stage", "read"))
+            slides = []
+            for s in payload["slides"]:
+                shapes = [{"id": p["shape"], "role": "place", "place_kind": p["kind"] if p["kind"] in ("text", "image", "table", "chart") else "text"} for p in s["code"]["places"]]
+                if payload.get("stage") == "verify" and s["n"] == n:  # the reviewer sees a place without a frame
+                    shapes = shapes + [{"id": missed, "role": "place", "place_kind": "text"}]
+                    slides.append({"n": s["n"], "role": "content", "shapes": shapes, "gaps": ["a place with no frame"], "purpose": "risk overview", "keep": ["legend"]})
+                else:
+                    slides.append({"n": s["n"], "role": "content", "shapes": shapes})
+            return {"mode": "llm", "output": {"slides": slides}}
+
+    plan = frameplan.build_blueprint(SimpleNamespace(runner=Runner()), "r1", CTO, "template")
+    assert calls.count("read") >= 1 and calls.count("verify") >= 1
+    ver = plan["reading"]["verification"]
+    assert ver["by"] == "vision" and {"n": n, "gap": "a place with no frame"} in ver["gaps"]
+    assert any(c["what"] == "place_added" and c["n"] == n and c["shape"] == missed for c in ver["changes"])
+    f = next(x for x in plan["frames"] if x["n"] == n)
+    assert missed in [r["shape"] for r in f["regions"]] and f.get("purpose") == "risk overview" and f.get("keep") == ["legend"]

@@ -12,7 +12,7 @@ from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Emu, Pt
 
-from . import fit, reference
+from . import fit, package_check, reference
 from .spec import layouts
 from .style import footer_parts, title_color
 from .theme import on_color, theme_of
@@ -144,6 +144,7 @@ class Deck:
         self.has_num = any(f.kind == "edge" and f.ph == reference.PP_PLACEHOLDER.SLIDE_NUMBER for f in self.ref.furniture)
         self.n = 0
         self.proto = None  # the prototype (layout of the reference) of the slide being built
+        self.furniture_floor = None  # a share of the slide height: only the footer zone and logos of the reference are copied onto a new slide (the frame mode sets it)
         self._titles: list = []  # (title shape, shrunk size or None) of the content slides: one size for all of them in the end
 
     # ------------------------------------------------------------ layouts of the template
@@ -260,7 +261,7 @@ class Deck:
             tf = _frame(tb, anchor=MSO_ANCHOR.MIDDLE)
             _run(tf.paragraphs[0], spec["title"], size=spec["title_size"], color=title_color(self.theme, spec), bold=True, font=self.font_h, cv=cv)
         if self.template:
-            reference.add_furniture(sl, self.proto or self.ref)
+            reference.add_furniture(sl, self.proto or self.ref, self.furniture_floor)
         lay = L["layouts"][spec["layout"]]["slots"]
         cv.fscale = cv.region_scale()
         self._table_bottom = None
@@ -706,6 +707,7 @@ class Deck:
         # every slide part gets its own name, in the order of the deck: the kept cover and closing slide still carry the names they had in the template,
         # and a new slide numbered by the count of slides could take the name of the closing slide (two parts of one name = a file PowerPoint repairs)
         self.prs.part.rename_slide_parts([x.rId for x in self.prs.slides._sldIdLst])
+        package_check.sync_sections(self.prs)  # the sections of the slide panel name every slide once (PowerPoint "repairs" a deck where they do not)
         out = io.BytesIO()
         self.prs.save(out)
         return out.getvalue()

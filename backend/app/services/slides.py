@@ -292,9 +292,11 @@ def build_deck_file(ctx: Context, rid: str, full_check: bool = False) -> dict:
     if plan:  # the template's own slides are the deck: all of them stay, filled in place (core/slides/render_frames.py)
         groups, cover, extras, images, tpl, lang, count = frame_inputs(ctx, rid, plan)
         with ctx.db.session() as s:
-            choice = "decision" if (get_report(s, rid).decision_requested or "").strip() else "information"  # the tick box of the template that applies: "Entscheidung" when a decision is asked for
+            rep = get_report(s, rid)
+            choice = "decision" if (rep.decision_requested or "").strip() else "information"  # the tick box of the template that applies: "Entscheidung" when a decision is asked for
+            topic, decision = (rep.topic or rep.title or "").strip(), (rep.decision_requested or "").strip()  # for the places "Topic:" and "Recommendation" of a slide that has nothing of its own for them
         extras = _distinct(extras)
-        data = build_frames_pptx(tpl, groups, cover=cover, extras=extras, lang=lang, images=images, plan=plan, choice=choice)
+        data = build_frames_pptx(tpl, groups, cover=cover, extras=extras, lang=lang, images=images, plan=plan, choice=choice, topic=topic, decision=decision)
         for _ in range(2):  # a finding the build can mend itself is mended before the author sees the deck: an additional slide that is a copy of another goes
             bad = {int(i["slide"]) for i in qa.structure(tpl, data, plan) if i["kind"] == "duplicate" and i.get("slide")}
             names = qa_names(data)
@@ -302,7 +304,7 @@ def build_deck_file(ctx: Context, rid: str, full_check: bool = False) -> dict:
             if not drop:
                 break
             extras = [e for k, e in enumerate(extras) if k not in drop]
-            data = build_frames_pptx(tpl, groups, cover=cover, extras=extras, lang=lang, images=images, plan=plan, choice=choice)
+            data = build_frames_pptx(tpl, groups, cover=cover, extras=extras, lang=lang, images=images, plan=plan, choice=choice, topic=topic, decision=decision)
         with ctx.db.session() as s:
             ver_now = get_report(s, rid).version_no
         data, fin = mend.run(ctx, rid, ver_now, lang, tpl, data, plan, look=full_check)  # mended before the author sees it: patches of earlier rounds, the file's own defects, and (on a new draft) what the pictures show

@@ -22,6 +22,7 @@ from pptx.parts.chart import ChartPart
 from pptx.util import Emu
 
 from . import fit, frames, reference
+from . import package_check
 from .textfit import FLOOR_PT, MIN_SHARE, shorten
 from .render_pptx import Deck, NS, _rgb
 from .spec import fills_valid, layouts, normalise
@@ -31,6 +32,8 @@ P = "http://schemas.openxmlformats.org/presentationml/2006/main"
 R = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
 FILLED = ("content", "summary", "decision", "sources")
 MIN_PT = FLOOR_PT
+TOPIC_LABEL = re.compile(r"\b(topic|thema|betreff|subject|titel|title)\b", re.I)
+RECOMMEND_LABEL = re.compile(r"\b(recommendation|empfehlung|beschluss|resolution|decision|entscheidung)\b", re.I)
 MIN_SCALE = MIN_SHARE  # a text is made smaller than the template's size only down to this share (never below MIN_PT); beyond it the section continues on a copy of the slide
 
 
@@ -70,7 +73,7 @@ def clone_slide(prs, src, after=None):
             tree.append(copy.deepcopy(el))
     relmap: dict[str, str] = {}
     for rid, rel in list(src.part.rels.items()):
-        if rel.reltype in (RT.SLIDE_LAYOUT, RT.NOTES_SLIDE):
+        if rel.reltype in (RT.SLIDE_LAYOUT, RT.NOTES_SLIDE) or rel.reltype.endswith("/comments") or rel.reltype.endswith("/slideUpdateInfo"):  # one part per slide: notes, comments of the original are not shared with a copy
             continue
         try:
             if rel.is_external:
@@ -134,11 +137,53 @@ def _grey(rpr) -> bool:
     return False
 
 
-def _style_of(sh, prompt: bool):
-    """(pPr, rPr, has bullets) of the first paragraph of a template text: what the author's text will look like."""
+def _split_breaks(body) -> None:
+    """A line break inside a paragraph (Shift+Enter) becomes a paragraph of its own, so that "Label<br>[prompt]" can be handled line by line. Same look, same formatting."""
+    for p in body.findall(_q("p")):
+        if p.find(_q("br")) is None:
+            continue
+        pPr, end = p.find(_q("pPr")), p.find(_q("endParaRPr"))
+        groups: list[list] = [[]]
+        for ch in list(p):
+            if ch.tag == _q("br"):
+                groups.append([])
+            elif ch.tag not in (_q("pPr"), _q("endParaRPr")):
+                groups[-1].append(ch)
+        at = list(body).index(p)
+        body.remove(p)
+        for k, g in enumerate(groups):
+            q = etree.Element(_q("p"))
+            if pPr is not None:
+                q.append(copy.deepcopy(pPr))
+            for ch in g:
+                q.append(ch)
+            if end is not None:
+                q.append(copy.deepcopy(end))
+            body.insert(at + k, q)
+
+
+def keep_lines(sh) -> int:
+    """How many leading paragraphs of a text box stay as they are: the label line that stands above the prompt ("Situation" / "[Describe the situation]"). The prompt (and anything after) is what
+    the author's text replaces. 0 when the box is only a prompt, or has no fixed line before it."""
+    from . import frames as _fr
+
+    try:
+        body = sh.text_frame._txBody
+        _split_breaks(body)
+        texts = [" ".join("".join(t.text or "" for t in p.iter(_q("t"))).split()) for p in body.findall(_q("p"))]
+    except Exception:  # noqa: BLE001
+        return 0
+    for i, t in enumerate(texts):
+        if _fr.is_prompt(t):
+            return i if i > 0 and all(texts[:i]) else 0
+    return 0
+
+
+def _style_of(sh, prompt: bool, at: int = 0):
+    """(pPr, rPr, has bullets) of the paragraph `at` (the prompt, after the kept label lines) of a template text: what the author's text will look like."""
     body = sh.text_frame._txBody
     paras = body.findall(_q("p"))
-    p0 = paras[0] if paras else None
+    p0 = paras[at] if len(paras) > at else (paras[0] if paras else None)
     pPr = copy.deepcopy(p0.find(_q("pPr"))) if p0 is not None and p0.find(_q("pPr")) is not None else None
     src = _first_rpr(p0) if p0 is not None else None
     rPr = None
@@ -210,11 +255,13 @@ class Page:
 
 
 class FrameDeck(Deck):
-    def __init__(self, template: bytes, lang: str, style: dict | None = None, plan: dict | None = None, choice: str | None = None):
+    def __init__(self, template: bytes, lang: str, style: dict | None = None, plan: dict | None = None, choice: str | None = None, topic: str = "", decision: str = ""):
         super().__init__(template, lang, style, keep_all=True)
         self.plan = plan or frames.analyse(template, "template")
+        self.topic, self.decision = (topic or "").strip(), (decision or "").strip()  # what the places "Topic:" / "Recommendation" show on a slide that has no content of its own for them
         self.choice = choice if choice in ("information", "decision") else None  # which tick box of the template is ticked ("Information" / "Entscheidung")
         self._names: dict[int, str] = {}  # slide id -> where the slide comes from ("frr:f3:p1": page 1 of the template's slide 3, "frr:x1": an additional slide); read back by the checks
+        self.furniture_floor = 0.85  # additional slides get the footer and the logos of the template, not the headings, labels and boxes of its content slides
         self._extras_layout()
         self.tbl = self.theme.get("table") or {}
         self.mode = self.plan.get("mode", "template")  # "previous": the template is a finished report, its headings are replaced by the new messages
@@ -222,21 +269,33 @@ class FrameDeck(Deck):
         self._images: dict[str, bytes] = {}
 
     def _extras_layout(self) -> None:
-        """Additional slides are built on the layout of the template's own content slides, never on a layout with a picture or a title layout (the cover's)."""
+        """Additional slides (the sources, a section the author added) are built on the plainest layout of the template: a title and a body to write in, nothing else drawn.
+        The layouts of the template's own content slides are not used for this: they draw that slide's furniture (the heading "Executive Summary", the labels, the tick boxes), and an
+        additional slide on them shows all of it again, under its own heading. Never a picture layout or a title layout (the cover's)."""
+        W, H = int(self.prs.slide_width), int(self.prs.slide_height)
         slides = list(self.prs.slides)
-
-        def plain(layout) -> bool:
-            return not reference._layout_is_title(layout) and not any(sh.shape_type == MSO_SHAPE_TYPE.PICTURE for sh in layout.shapes)
-        for role in ("content", "summary", "decision", "sources"):
+        cover = {sl.slide_layout.name for i, sl in enumerate(slides) if i < len(self.plan["frames"]) and self.plan["frames"][i]["role"] in ("cover", "closing")}
+        best, best_score = None, None
+        for l in self.prs.slide_layouts:
+            if reference._layout_is_title(l) or reference.layout_covers(l, W, H) or l.name in cover or not (l.name or "").strip():
+                continue
+            phs = {frames._ph(p) for p in l.placeholders}
+            has_title = bool({PP_PLACEHOLDER.TITLE} & phs)
+            has_body = bool({PP_PLACEHOLDER.BODY, PP_PLACEHOLDER.OBJECT} & phs)
+            drawn_words = sum(len(frames._text(sh).split()) for sh in l.shapes if not sh.is_placeholder and getattr(sh, "has_text_frame", False) and sh.has_text_frame)  # labels and fixed texts the layout draws
+            drawn_shapes = sum(1 for sh in l.shapes if not sh.is_placeholder and getattr(sh, "has_text_frame", False) and sh.has_text_frame and frames._text(sh))
+            score = 3 * has_title + 3 * has_body - drawn_words / 4 - 2 * drawn_shapes - 0.5 * sum(1 for p in l.placeholders if frames._ph(p) not in (PP_PLACEHOLDER.TITLE, PP_PLACEHOLDER.BODY, PP_PLACEHOLDER.OBJECT, PP_PLACEHOLDER.SLIDE_NUMBER, PP_PLACEHOLDER.DATE, PP_PLACEHOLDER.FOOTER))
+            if best_score is None or score > best_score:
+                best, best_score = l, score
+        if best is not None and best_score >= 3:  # at least a title or a body, and little drawn
+            self.ref.layout = best.name
+            self.ref.protos = {}  # (the prototypes carry the layouts of the content slides: an additional slide uses the plain one)
+            return
+        for role in ("content", "summary", "decision", "sources"):  # nothing plain in this template: the layout of a content slide of the template
             for i, f in enumerate(self.plan["frames"]):
-                if f["role"] == role and i < len(slides) and plain(slides[i].slide_layout):
+                if f["role"] == role and i < len(slides) and not reference.layout_covers(slides[i].slide_layout, W, H):
                     self.ref.layout = slides[i].slide_layout.name
                     return
-        cover = {sl.slide_layout.name for i, sl in enumerate(slides) if i < len(self.plan["frames"]) and self.plan["frames"][i]["role"] in ("cover", "closing")}
-        for l in self.prs.slide_layouts:
-            if plain(l) and l.name not in cover:
-                self.ref.layout = l.name
-                return
 
     def _tick(self, sl, box) -> None:
         """An X in a tick box of the template (the box keeps its look; it only gets the mark)."""
@@ -318,15 +377,16 @@ class FrameDeck(Deck):
         """Writes the items into a text frame of the template with the template's own paragraph and font formatting."""
         from pptx.enum.text import MSO_AUTO_SIZE
 
-        pPr0, rPr0, has_bu, no_bu = _style_of(sh, prompt)
+        keep = keep_lines(sh)
+        pPr0, rPr0, has_bu, no_bu = _style_of(sh, prompt, keep)
         if rPr0 is not None and rPr0.get("sz") and int(rPr0.get("sz")) < MIN_PT * 100:
             rPr0.set("sz", str(MIN_PT * 100))  # prompts are often set small: the author's text is readable
-        w, h = (sh.width or 0) / self.cv.sx, (sh.height or 0) / self.cv.sy
+        w, h = (sh.width or 0) / self.cv.sx, (sh.height or 0) / self.cv.sy - self._kept_height(sh, keep)
         explicit = rPr0 is not None and rPr0.get("sz") is not None
         base_pt = max(MIN_PT, _pt_of(sh, rPr0))
         if not explicit:
             base_pt = min(base_pt, 20.0)  # a size only inherited from the master (often a title-sized 28 or 32) is not what the author's text should be set in
-        oneline = (sh.height or 0) / 12700 < base_pt * 2.3  # a box of one line: a field, not a text
+        oneline = ((sh.height or 0) / 12700 < base_pt * 2.3) and not keep  # a box of one line: a field, not a text
         base = self._px(base_pt)
         if oneline:  # a one-line field: the size at which one line fits its height, not more
             base = max(self._px(MIN_PT), min(base, (h - self._inset(sh)[1]) / fit.LINE_H))
@@ -339,7 +399,7 @@ class FrameDeck(Deck):
         items = self._shortened(sh, items, w, h, sizes)  # a text that does not fit at the smallest size is shortened, not shrunk further
         single = len(items) == 1 and not items[0].get("level")
         body = sh.text_frame._txBody
-        for p in body.findall(_q("p")):
+        for p in body.findall(_q("p"))[keep:]:  # the label lines above the prompt stay; the prompt and what follows is replaced
             body.remove(p)
         listy = len(items) > 1 or any(i.get("level") for i in items)
         add_bu = listy and not has_bu and not no_bu and not sh.is_placeholder
@@ -380,13 +440,14 @@ class FrameDeck(Deck):
             rPr.set("lang", "de-DE" if self.lang == "de" else "en-GB")
             r.append(rPr)
             etree.SubElement(r, _q("t")).text = it["text"]
-        if not body.findall(_q("p")):
+        if len(body.findall(_q("p"))) <= keep:
             etree.SubElement(body, _q("p"))
         # fit: the template's size where it fits; else a little smaller (never below the floor, see textfit.py): the frame is scaled down by PowerPoint's 'shrink text on overflow' value
         size, _ = self._fit_in(sh, [i["text"] for i in items], w, h, sizes, len(items) > 1)
         pt = max(float(MIN_PT), round(size * 0.75 * self.cv.sy / 9525 * 2) / 2)  # the size is written into every run: the same in PowerPoint, in other viewers and after a re-open
-        for rp in body.iter(_q("rPr")):
-            rp.set("sz", str(int(pt * 100)))
+        for p_el in body.findall(_q("p"))[keep:]:
+            for rp in p_el.iter(_q("rPr")):
+                rp.set("sz", str(int(pt * 100)))
         bp = sh.text_frame._txBody.find(_q("bodyPr"))
         if bp is not None:
             bp.set("wrap", "square")
@@ -395,6 +456,17 @@ class FrameDeck(Deck):
                     bp.remove(ch)
             if bp.find(_q("noAutofit")) is None:
                 etree.SubElement(bp, _q("noAutofit"))
+
+    def _kept_height(self, sh, keep: int) -> float:
+        """Canvas px taken by the label lines that stay above the author's text."""
+        if not keep:
+            return 0.0
+        total = 0.0
+        for p in sh.text_frame._txBody.findall(_q("p"))[:keep]:
+            rp = _first_rpr(p)
+            pt = int(rp.get("sz")) / 100 if rp is not None and rp.get("sz") else 18.0
+            total += self._px(pt) * fit.LINE_H
+        return total
 
     def _inset(self, sh) -> tuple[float, float]:
         """The room a text frame keeps free inside its box (left + right, top + bottom), in canvas px: its own insets, else PowerPoint's defaults."""
@@ -427,12 +499,13 @@ class FrameDeck(Deck):
 
     def _capacity(self, sh, items: list[dict], prompt: bool = True) -> int:
         """How many of the items fit into the text frame at no less than MIN_SCALE of the template's size (at least one)."""
-        _, rPr0, _, _ = _style_of(sh, prompt)
+        keep = keep_lines(sh)
+        _, rPr0, _, _ = _style_of(sh, prompt, keep)
         pt = max(MIN_PT, _pt_of(sh, rPr0))
         if rPr0 is None or rPr0.get("sz") is None:
             pt = min(pt, 20.0)
         base = self._px(pt)
-        w, h = (sh.width or 0) / self.cv.sx, (sh.height or 0) / self.cv.sy
+        w, h = (sh.width or 0) / self.cv.sx, (sh.height or 0) / self.cv.sy - self._kept_height(sh, keep)
         lo = max(8, round(base * MIN_SCALE), round(self._px(MIN_PT)))
         n = 0
         for k in range(1, len(items) + 1):
@@ -735,8 +808,23 @@ class FrameDeck(Deck):
         return b
 
     # ------------------------------------------------------------ writing a page
+    def _default_text(self, r: dict) -> str:
+        """What a text place shows when the report has nothing of its own for it: the topic of the report under a "Topic:" label, the decision asked for under "Recommendation"; else the marker."""
+        lab = (r.get("label") or "").strip()
+        if self.topic and TOPIC_LABEL.search(lab):
+            return shorten(self.topic, 110)
+        if self.decision and RECOMMEND_LABEL.search(lab):
+            return shorten(self.decision, 220)
+        return self._marker()
+
+    def _drop_notes(self, sl, f: dict) -> None:
+        """The designer's notes of the template slide ("slide optional with picture") are not part of a report."""
+        for sid in f.get("notes", []):
+            _remove(sl, _shape(sl, sid))
+
     def _write_page(self, sl, f: dict, pg: Page, *, first: bool, spec: dict) -> None:
         regs = {r["id"]: r for r in f["regions"]}
+        self._drop_notes(sl, f)
         self._write_choices(sl, f)
         if pg.extra or pg.free is not None and not pg.text and not pg.table and not pg.chart and not pg.image:
             if pg.extra:  # an additional slide: the places of the frame and their labels are taken off
@@ -755,6 +843,8 @@ class FrameDeck(Deck):
                 if first and r["kind"] in ("chart", "image"):  # the slide has the place, the report has nothing for it: marker (label stays)
                     _remove(sl, sh)
                     self._marker_box(sl, r)
+                elif first and r["kind"] in ("text", "lead"):  # the place and its label are the template's: they stay, with the topic / decision / marker in them
+                    self._fill_text(sh, [{"text": self._default_text(r), "level": 0}], prompt=True)
                 else:  # nothing more to say on this copy of the slide: the place goes away with its label
                     _remove(sl, sh)
                     if r.get("label_shape"):
@@ -819,15 +909,18 @@ class FrameDeck(Deck):
     def _blank(self, sl, f: dict) -> None:
         """A frame without any content: its prompts are replaced by a marker, so that no instruction text of the template ends up in the report."""
         mark = self._marker()
+        self._drop_notes(sl, f)
         self._write_choices(sl, f)
         texts = [r for r in f["regions"] if r["kind"] == "text"] or [r for r in f["regions"] if r["kind"] == "lead"]
+        special = {r["id"] for r in f["regions"] if r["kind"] in ("text", "lead") and self._default_text(r) != mark}  # the "Topic:" and "Recommendation" places have their own default
+        texts = [r for r in texts if r["id"] not in special] or texts
         main = max(texts, key=lambda r: r["box"][2] * r["box"][3])["id"] if texts else None  # the marker goes into the largest text place: the one the content would fill
         for r in f["regions"]:
             sh = _shape(sl, r["shape"])
             if sh is None:
                 continue
             if r["kind"] in ("text", "lead"):
-                self._fill_text(sh, [{"text": mark, "level": 0}] if r["id"] == main else [{"text": "", "level": 0}], prompt=True)
+                self._fill_text(sh, [{"text": self._default_text(r) if r["id"] in special else mark if r["id"] == main else "", "level": 0}], prompt=True)
             elif r["kind"] in ("image", "chart"):
                 _remove(sl, sh)
                 self._marker_box(sl, r)
@@ -847,6 +940,17 @@ class FrameDeck(Deck):
         elif t is not None:  # the template names itself on its cover: that stays; the topic goes where the template asks for it
             if sub is not None and s_prompt:
                 reference.set_text(sub, " · ".join(x for x in (title, subtitle) if x))
+        if t is None or sub is None:
+            # a cover drawn with plain text boxes: a box that still holds a prompt ("[Topic and date]") gets the topic (two prompt boxes: title, then subtitle)
+            prompts = sorted([sh for sh in sl.shapes if not sh.is_placeholder and getattr(sh, "has_text_frame", False) and sh.has_text_frame
+                              and frames._text(sh) and frames.is_prompt(frames._text(sh)) and not frames._note(sh)], key=lambda sh: (int(sh.top or 0), int(sh.left or 0)))
+            used = {int(x.shape_id) for x in (t, sub) if x is not None and frames._text(x) and not frames.is_prompt(frames._text(x))}
+            prompts = [sh for sh in prompts if int(sh.shape_id) not in used]
+            if len(prompts) >= 2:
+                reference.set_text(prompts[0], title)
+                reference.set_text(prompts[1], subtitle or title)
+            elif prompts:
+                reference.set_text(prompts[0], " · ".join(x for x in (title, subtitle) if x))
         self._notes(sl, spec)
 
     # ------------------------------------------------------------ the deck
@@ -927,13 +1031,14 @@ class FrameDeck(Deck):
         self.cover_open = False
         self.closing_el = None
         self.prs.part.rename_slide_parts([x.rId for x in self.prs.slides._sldIdLst])
+        package_check.sync_sections(self.prs)  # the slide panel's sections must name every slide once: PowerPoint offers to "repair" a deck where they do not
         out = io.BytesIO()
         self.prs.save(out)
         return out.getvalue()
 
 
 def build_frames_pptx(template: bytes, groups: dict[int, list[dict]], *, cover: dict | None = None, extras: list[tuple[int | None, dict]] | None = None, lang: str = "de",
-                      images: dict[str, bytes] | None = None, style: dict | None = None, plan: dict | None = None, choice: str | None = None) -> bytes:
+                      images: dict[str, bytes] | None = None, style: dict | None = None, plan: dict | None = None, choice: str | None = None, topic: str = "", decision: str = "") -> bytes:
     """The template filled: `groups` maps the number of a frame (frames.analyse, 1-based) to the slide specs for it; `extras` are (frame number to follow or None, spec)."""
-    d = FrameDeck(template, lang, style, plan, choice)
+    d = FrameDeck(template, lang, style, plan, choice, topic, decision)
     return d.build(groups, cover, extras or [], images)

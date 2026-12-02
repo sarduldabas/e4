@@ -129,6 +129,9 @@ def apply_vision(p: Parsed, results: dict[str, dict]) -> int:
                     body += "\n" + "\n".join(" | ".join(c for c in r if c) for r in rows)
         if desc and task.reason in ("figure", "image"):
             body = (body + "\n" if body else "") + f"Abbildung: {desc}"
+        for fg in res.get("figures") or []:  # what the figures on the page show is part of the page's content (the numbers of a chart, the point of a diagram)
+            if fg.get("informative", True) and (fg.get("description") or fg.get("caption")) and (fg.get("description") or "") not in body:
+                body = (body + "\n" if body else "") + "Abbildung" + (f" „{fg['caption']}“" if fg.get("caption") else "") + (f": {fg['description']}" if fg.get("description") else "")
         if not body.strip():
             continue
         if task.reason in ("scanned", "garbled"):

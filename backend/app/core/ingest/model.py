@@ -55,6 +55,7 @@ class VisionTask:
     reason: str  # scanned | figure | image | garbled
     hint: str = ""  # what the code already knows (file name, text layer, caption)
     existing_text: str = ""
+    page: int | None = None  # page number in the PDF the image was rendered from (so a figure can be re-cut at full resolution)
 
 
 @dataclass

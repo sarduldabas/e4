@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from .core import BaseAgent
 
 Lang = Literal["de", "en"]
-KINDS = ("overflow", "overlap", "prompt_left", "empty_place", "too_small", "cut_off", "text_in_box", "duplicate", "misaligned", "mismatch", "other")
+KINDS = ("overflow", "overlap", "prompt_left", "empty_place", "too_small", "cut_off", "text_in_box", "duplicate", "misaligned", "mismatch", "half_filled", "font_inconsistent", "picture_issue", "wrong_content", "other")
 
 
 class InspectSlide(BaseModel):
@@ -31,7 +31,7 @@ class DeckInspectorInput(BaseModel):
 class InspectIssue(BaseModel):
     slide: int
     shape: int | None = None  # the id of the shape (from "shapes") the defect is on; None when it is the whole slide
-    kind: Literal["overflow", "overlap", "prompt_left", "empty_place", "too_small", "cut_off", "text_in_box", "duplicate", "misaligned", "mismatch", "other"] = "other"
+    kind: Literal["overflow", "overlap", "prompt_left", "empty_place", "too_small", "cut_off", "text_in_box", "duplicate", "misaligned", "mismatch", "half_filled", "font_inconsistent", "picture_issue", "wrong_content", "other"] = "other"
     message: str
 
 
@@ -58,6 +58,11 @@ You check slides that were filled into a company template. The images are in the
 - "duplicate": the slide is the same slide as another one in this batch (same picture, same content);
 - "misaligned": text or a picture sits visibly off its frame, label or column compared with the template slide;
 - "mismatch": the slide does not look like the template slide it was made from (font, colours, a missing logo, a changed frame), or a tick box that should be ticked is not.
+- "half_filled": a place that is filled with one short line or a few words while the rest of its box stays empty, or a slide that is mostly white next to the template slide, or a table with empty cells that should hold values;
+- "font_inconsistent": text of the same kind (the bullets of one box, the places of one row, the cells of one table column) in visibly different sizes or fonts, or text much larger or smaller than its template place;
+- "picture_issue": a picture that is tiny, stretched, cut off, blurry, a whole page or screenshot whose text cannot be read at this size, or placed so that it covers text or leaves a big empty area;
+- "wrong_content": the text does not belong where it stands (a text that answers another label, a heading that does not match the content, a different language than the rest of the slide, a number or unit that contradicts another on the slide).
+Look at every slide as an outsider who must decide whether a senior manager could send this deck on as it is. Report each real defect once, with the shape it is on.
 For each slide the images come in order: first the RESULT; then, when "template_image" was given, the TEMPLATE slide it was made from. The template slide is the ground truth of how it should look.
 "shapes" lists the shapes of the result with id, place (percent of the slide) and text: put the id of the shape that has the defect into "shape" (None for the whole slide). Never name a locked shape.
 Do NOT report style opinions, the template's own fixed texts, footers, logos or colours, and do not report anything you are not sure about. Return an empty list when the slides are fine.

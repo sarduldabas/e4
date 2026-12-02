@@ -56,7 +56,7 @@ def check(template: bytes, deck: bytes) -> list[str]:
     return problems
 
 
-def check_frames(template: bytes, deck: bytes) -> list[str]:
+def check_frames(template: bytes, deck: bytes, plan: dict | None = None) -> list[str]:
     """Is every slide of the template still in the deck, in its order, with everything the template itself says? (A template used as it is, not a previous report.)
 
     For each slide of the template: the deck has it (the first slide of its group, copies of it may follow), with the same layout, and every text and picture that is not a place for the
@@ -64,7 +64,7 @@ def check_frames(template: bytes, deck: bytes) -> list[str]:
     from . import frames
 
     problems = check(template, deck)
-    plan = frames.analyse(template, "template")
+    plan = plan or frames.analyse(template, "template")
     t_slides = list(Presentation(io.BytesIO(template)).slides)
     d_slides = list(Presentation(io.BytesIO(deck)).slides)
     pos = 0
@@ -83,7 +83,7 @@ def check_frames(template: bytes, deck: bytes) -> list[str]:
             problems.append(f"slide {f['n']} of the template ({title or f['role']}) is not in the deck, or not in its place")
             pos = max(pos, 0)
             continue
-        own = {int(r["shape"]) for r in f["regions"]}
+        own = {int(r["shape"]) for r in f["regions"]} | {int(i) for i in f.get("notes", [])}  # (a designer's note is taken off the report)
         own |= {int(f["title_shape"])} if f["role"] == "cover" and f.get("title_shape") else set()
         by_id = {int(sh.shape_id): sh for sh in found.shapes}
         for sh in ts.shapes:

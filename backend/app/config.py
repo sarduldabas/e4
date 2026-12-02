@@ -34,7 +34,7 @@ class Settings:
     max_analysis_rounds: int = 2
     gap_rounds: int = 2  # extra research rounds after the first reading, aimed at what is still missing
     max_assets_analysed: int = 60  # pictures per report that the vision model looks at
-    max_vision_pages: int = 60  # pages and pictures per file that may be read by the vision model
+    max_vision_pages: int = 120  # pages and pictures per file that may be read by the vision model
     extract_batch_chars: int = 16000  # text given to the evidence extractor per call
     max_extract_chars: int = 900000  # per source; beyond this the passages most relevant to the outline are read first
     passage_chars: int = 60000  # raw text from the sources that the section analyst may read per section

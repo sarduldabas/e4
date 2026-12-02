@@ -131,7 +131,7 @@ def _cover_picture(prs, layout, slide, where: str) -> None:
     tree.insert(2, etree.fromstring(xml))
 
 
-def make_cto_template(car: str = "layout", boxes: str = "shape") -> bytes:
+def make_cto_template(car: str = "layout", boxes: str = "shape", sections: bool = False) -> bytes:
     prs = Presentation()
     prs.slide_width, prs.slide_height = Emu(W), Emu(H)
     cover_l, title_only, blank = prs.slide_layouts[0], prs.slide_layouts[5], prs.slide_layouts[6]
@@ -191,9 +191,28 @@ def make_cto_template(car: str = "layout", boxes: str = "shape") -> bytes:
                         14: _fx(0.06, 0.22, 0.88, 0.55), 15: _fx(0.06, 0.2, 0.88, 0.25), 16: _fx(0.06, 0.55, 0.88, 0.25)})  # after the slides: add_slide would copy them in
     _layout_phs(title_only, {14: _fx(0.06, 0.22, 0.88, 0.55), 15: _fx(0.06, 0.2, 0.88, 0.25), 16: _fx(0.06, 0.55, 0.88, 0.25)})
     buf = io.BytesIO()
+    if sections:
+        _sections(prs)
     prs.save(buf)
     return buf.getvalue()
 
 
 if __name__ == "__main__":
     open(sys.argv[1] if len(sys.argv) > 1 else "cto.pptx", "wb").write(make_cto_template())
+
+
+def _sections(prs) -> None:
+    """The slide panel of PowerPoint groups the slides in sections (the real template has one called "Template"): a list of slide ids in presentation.xml that has to name every slide once."""
+    from lxml import etree
+    P = "http://schemas.openxmlformats.org/presentationml/2006/main"
+    P14 = "http://schemas.microsoft.com/office/powerpoint/2010/main"
+    ids = [int(i.get("id")) for i in prs.slides._sldIdLst]
+    ext_lst = prs.part._element.find(f"{{{P}}}extLst")
+    if ext_lst is None:
+        ext_lst = etree.SubElement(prs.part._element, f"{{{P}}}extLst")
+    ext = etree.SubElement(ext_lst, f"{{{P}}}ext", uri="{521415D9-36F7-43E2-AB2F-B90AF26B5E84}")
+    sl = etree.SubElement(ext, f"{{{P14}}}sectionLst", nsmap={"p14": P14})
+    sec = etree.SubElement(sl, f"{{{P14}}}section", name="Template", id="{6E0B8E5C-1F0A-4C55-9B6E-0A1D3B6C7E11}")
+    lst = etree.SubElement(sec, f"{{{P14}}}sldIdLst")
+    for i in ids:
+        etree.SubElement(lst, f"{{{P14}}}sldId", id=str(i))

@@ -47,9 +47,13 @@ function ExactView({ rid, deck, idx, toast }) {
 function TemplateCheck({ check, onJump }) {
   if (!check) return null;
   const issues = check.issues || [];
+  const fixed = (check.repaired || []).length;
+  const looked = !!check.looked;
   return (
     <section className="card pad">
-      <div className="card-head"><h2>{t('Check against your template')}</h2><span className={`pill ${issues.length ? 'warn' : 'good'}`}>{issues.length ? t('{n} to look at', { n: issues.length }) : t('All clear')}</span></div>
+      <div className="card-head"><h2>{t('Check against your template')}</h2><span className={`pill ${issues.length ? 'warn' : looked ? 'good' : ''}`}>{issues.length ? t('{n} to look at', { n: issues.length }) : looked ? t('All clear') : t('Rules only')}</span></div>
+      <p className="muted small">{looked ? t('Every slide was looked at by the vision model next to its template slide{fixed}.', { fixed: fixed ? ` · ${t('{n} problems were fixed automatically', { n: fixed })}` : '' })
+        : t('The vision check did not run on this draft (no model reachable or no picture renderer on the server). Only the file rules were checked: please look at the exact view before you share it.')}</p>
       {issues.length === 0 ? <p className="muted small">{t('The file keeps every slide of your template and nothing outside the places was changed.')}</p>
         : <ul className="plain">{issues.slice(0, 8).map((x, i) => <li key={i} className="small">{x.slide ? <button className="textlink" onClick={() => onJump?.(x.slide)}>{t('Slide {n}', { n: x.slide })}</button> : null} {x.message}</li>)}</ul>}
     </section>
@@ -141,7 +145,7 @@ function Editor({ rid, c, reload, layouts, lang, toast }) {
   const [dismissed, setDismissed] = useState(null);
   const [why, setWhy] = useState(false);
   const [busy, run] = useAction(toast);
-  const [exact, setExact] = useState(false);
+  const [exact, setExact] = useState(true); // the finished file as pictures is what the author sees first; the editable drawing is one click away
   const [thread, addMsg, updateMsg] = useThread();
   const drag = useRef(null);
   const pendingAsk = useRef(null);

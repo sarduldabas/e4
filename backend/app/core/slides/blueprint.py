@@ -98,6 +98,32 @@ def annotate(png: bytes, shapes: list[dict]) -> bytes:
     return out.getvalue()
 
 
+def annotate_final(png: bytes, f: dict, shapes: list[dict]) -> bytes:
+    """The picture of a slide with the FINISHED reading drawn on it: green = place to fill (with its kind), blue = heading, red = note to the author. Nothing else is framed."""
+    from PIL import Image, ImageDraw
+
+    im = Image.open(io.BytesIO(png)).convert("RGB")
+    w, h = im.size
+    d = ImageDraw.Draw(im)
+    by = {int(sh["id"]): sh for sh in shapes}
+    marks = [(int(r["shape"]), (20, 150, 60), f'{r["shape"]} {r["kind"]}') for r in f.get("regions", [])]
+    if f.get("title_shape"):
+        marks.append((int(f["title_shape"]), (30, 80, 200), f'{f["title_shape"]} heading'))
+    marks += [(int(i), (220, 30, 30), f"{i} note") for i in f.get("notes", [])]
+    for i, colour, label in marks:
+        sh = by.get(i)
+        if not sh:
+            continue
+        x, y, bw, bh = sh["box"]
+        box = (int(x / 100 * w), int(y / 100 * h), int((x + bw) / 100 * w), int((y + bh) / 100 * h))
+        d.rectangle(box, outline=colour, width=3)
+        d.rectangle((box[0], box[1], box[0] + 7 * len(label) + 6, box[1] + 14), fill=colour)
+        d.text((box[0] + 3, box[1] + 1), label, fill=(255, 255, 255))
+    out = io.BytesIO()
+    im.save(out, "PNG")
+    return out.getvalue()
+
+
 # ------------------------------------------------------------------------------------------------------------- requirements and room
 MUST = re.compile(r"(must|has to|have to|needs to|muss|müssen)\s+(still\s+|trotzdem\s+|dennoch\s+)?(be\s+)?(filled|completed|ausgefüllt|befüllt|gepflegt)", re.I)
 EG = re.compile(r"""(?:e\.g\.|z\.\s?b\.|zum beispiel|for example)[:,]?\s*["“„'‚]([^"”“'’]{3,120})["”“'’]""", re.I)
@@ -198,7 +224,13 @@ def apply(template: bytes, plan: dict, reads: list[dict]) -> tuple[dict, list[di
             f["variant_of"] = r["variant_of"]
         if r.get("note"):
             f["note"] = r["note"][:300]
+        if r.get("purpose"):
+            f["purpose"] = r["purpose"][:240]
+        if r.get("keep"):
+            f["keep"] = list(r["keep"])[:12]
         f["instructions"] = [frames._text(shapes[i]) for i, s in read.items() if s["role"] == "instruction" and i in shapes and frames._text(shapes[i])]
+        region_shapes = {int(x["shape"]) for x in f["regions"]}
+        f["notes"] = sorted(set(f.get("notes", [])) | {i for i, s in read.items() if s["role"] == "instruction" and i in shapes and i not in region_shapes and 0 < frames._words(frames._text(shapes[i])) <= 20})  # a note to the author of the template is taken off the report
         if f["role"] in ("cover", "closing", "hidden"):
             continue
         # a slide's role: the eye may turn a content slide into a fixed one and the other way round, never a cover or a closing slide

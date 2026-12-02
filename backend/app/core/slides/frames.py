@@ -144,6 +144,61 @@ def _hidden(slide) -> bool:
     return slide._element.get("show") == "0"
 
 
+IMAGE_LABEL = re.compile(r"^(image|images|bild|bilder|abbildung|picture|photo|foto|grafik|graphic|diagram|diagramm)\b[\s:.-]*$", re.I)
+NOTE_WORDS = re.compile(r"\b(optional|folie|slide|hinweis|anmerkung|bitte|löschen|delete|remove|vorlage|template|note|beispiel|example|platzhalter|placeholder)\b", re.I)
+
+
+def _is_red(rgb) -> bool:
+    try:
+        r, g, b = rgb[0], rgb[1], rgb[2]
+    except Exception:  # noqa: BLE001
+        return False
+    return r >= 170 and g <= 90 and b <= 90
+
+
+def _note(sh) -> bool:
+    """A designer's note on the template slide ("Folie optional mit Bild"): short text, written in red, not a placeholder. It is an instruction to the author of the template, not part of a report."""
+    if not (getattr(sh, "has_text_frame", False) and sh.has_text_frame) or getattr(sh, "is_placeholder", False):
+        return False
+    txt = _text(sh)
+    if not txt or _words(txt) > 12:
+        return False
+    runs = [r for p in sh.text_frame.paragraphs for r in p.runs if r.text.strip()]
+    if not runs:
+        return False
+    try:
+        red = all(r.font.color is not None and r.font.color.type is not None and _is_red(r.font.color.rgb) for r in runs)
+    except Exception:  # noqa: BLE001
+        return False
+    if not red:
+        return False
+    try:
+        red_line = sh.line.fill.type is not None and _is_red(sh.line.color.rgb)
+    except Exception:  # noqa: BLE001
+        red_line = False
+    return red_line or bool(NOTE_WORDS.search(txt))
+
+
+def _holds_text(sh, shapes: list) -> bool:
+    """An empty shape with at least one other shape carrying text lying completely inside it (a card, a panel, a frame)."""
+    x0, y0, x1, y1 = int(sh.left), int(sh.top), int(sh.left) + int(sh.width), int(sh.top) + int(sh.height)
+    for o in shapes:
+        if o is sh or o.width is None or o.height is None or not (getattr(o, "has_text_frame", False) and o.has_text_frame and _text(o)):
+            continue
+        if int(o.left) >= x0 - 1 and int(o.top) >= y0 - 1 and int(o.left) + int(o.width) <= x1 + 1 and int(o.top) + int(o.height) <= y1 + 1:
+            return True
+    return False
+
+
+def _has_prompt_paragraph(sh) -> bool:
+    """A text box whose label is followed by a paragraph in brackets: "Decision proposal:\n[What should the committee decide?]"."""
+    try:
+        lines = [" ".join(x.split()) for p in sh.text_frame.paragraphs for x in re.split(r"[\v\n]", p.text)]  # a line break inside a paragraph (Shift+Enter) counts as a line too
+        return any(re.fullmatch(r"[\[<{«‹][^\]>}»›]{4,}[\]>}»›]", x) for x in lines)
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _is_deco(sh, W: int, H: int) -> bool:
     """A big empty shape that is a background panel, not a place to write."""
     w, h = sh.width or 0, sh.height or 0
@@ -152,9 +207,10 @@ def _is_deco(sh, W: int, H: int) -> bool:
 
 def _first_line(sh) -> str:
     for p in sh.text_frame.paragraphs:
-        t = " ".join(p.text.split())
-        if t:
-            return t
+        for part in re.split(r"[\v\n]", p.text):
+            t = " ".join(part.split())
+            if t:
+                return t
     return ""
 
 
@@ -232,6 +288,7 @@ def _choices(shapes: list, W: int, H: int) -> list[dict]:
     [{kind: information | decision, label, label_shape, box_shape (None when the box is a glyph in the label's own text)}]"""
     out: list[dict] = []
     flat = [sh for sh in shapes if sh.width is not None and sh.height is not None and sh.shape_type != MSO_SHAPE_TYPE.GROUP]
+    labs, cands = [], []
     for lab in flat:
         if not (getattr(lab, "has_text_frame", False) and lab.has_text_frame):
             continue
@@ -240,19 +297,37 @@ def _choices(shapes: list, W: int, H: int) -> list[dict]:
         kind = "information" if CHOICE_INFO.match(bare) else "decision" if CHOICE_DECISION.match(bare) else None
         if not kind or _words(bare) > 4:
             continue
-        glyph = any(g in raw for g in TICK_GLYPHS)
-        near = []
+        labs.append((lab, kind, bare, any(g in raw for g in TICK_GLYPHS)))
         for sq in flat:
             if sq is lab or not _tiny(sq, W, H) or (getattr(sq, "has_text_frame", False) and sq.has_text_frame and _text(sq) and _text(sq) not in TICK_GLYPHS):
                 continue
             cx, cy = int(sq.left) + int(sq.width) // 2, int(sq.top) + int(sq.height) // 2
             slack = int(W * 0.04)
             if int(lab.left) - slack <= cx <= int(lab.left) + int(lab.width) + slack and int(lab.top) - slack <= cy <= int(lab.top) + int(lab.height) + slack:
-                near.append((abs(cx - (int(lab.left) + int(lab.width))), sq))
-        if near:
-            out.append({"kind": kind, "label": bare, "label_shape": int(lab.shape_id), "box_shape": int(min(near, key=lambda x: x[0])[1].shape_id)})
+                dl, dr = abs(cx - int(lab.left)), abs(cx - (int(lab.left) + int(lab.width)))
+                cands.append((min(dl, dr), int(lab.shape_id), int(sq.shape_id), "left" if dl <= dr else "right"))
+
+    def assign(side: str | None) -> tuple[dict, int]:
+        taken_l, taken_b, got, cost = set(), set(), {}, 0
+        for d, li, bi, sd in sorted(cands):  # the closest pairs first: a box belongs to one label only
+            if (side and sd != side) or li in taken_l or bi in taken_b:
+                continue
+            taken_l.add(li)
+            taken_b.add(bi)
+            got[li] = bi
+            cost += d
+        return got, cost
+
+    # the boxes of one slide stand on the same side of their labels: the side that pairs the most labels (then the smallest distances) wins
+    options = [assign("left"), assign("right")]
+    best = max(options, key=lambda o: (len(o[0]), -o[1]))
+    pair = best[0] if len(best[0]) >= len(assign(None)[0]) else assign(None)[0]
+    for lab, kind, bare, glyph in labs:
+        li = int(lab.shape_id)
+        if li in pair:
+            out.append({"kind": kind, "label": bare, "label_shape": li, "box_shape": pair[li]})
         elif glyph:
-            out.append({"kind": kind, "label": bare, "label_shape": int(lab.shape_id), "box_shape": None})
+            out.append({"kind": kind, "label": bare, "label_shape": li, "box_shape": None})
     return out
 
 
@@ -265,6 +340,7 @@ def _classify(slide, idx: int, n: int, ctx: dict, mode: str) -> dict:
     regions: list[dict] = []
     region_ids: set = set()
     drops: list[int] = []
+    notes: list[int] = []
     statics = []
 
     def add_region(sh, kind: str, prompt: str = "", placeholder: bool = False):
@@ -301,6 +377,12 @@ def _classify(slide, idx: int, n: int, ctx: dict, mode: str) -> dict:
             statics.append(sh)
             continue
         txt = _text(sh)
+        if not txt and t is None and _holds_text(sh, shapes):  # an empty card or panel with text boxes on top of it: decoration, the boxes on it are the places
+            statics.append(sh)
+            continue
+        if _note(sh):  # a designer's note on the slide: taken off the report, not a text to keep nor a place to write
+            notes.append(int(sh.shape_id))
+            continue
         if _tiny(sh, W, H):  # a tick box, a dot: never a place to write (the tick boxes are read as choices below)
             statics.append(sh)
             continue
@@ -334,7 +416,7 @@ def _classify(slide, idx: int, n: int, ctx: dict, mode: str) -> dict:
             continue
         if is_prompt(txt) and txt and not big_enough and sh.width >= W * 0.35 and sh.top < H * 0.4 and _words(txt) <= 16:
             add_region(sh, "lead", txt)  # a one-line prompt under the heading ("[Key message of this slide]")
-        elif is_prompt(txt) and big_enough:
+        elif (is_prompt(txt) or _has_prompt_paragraph(sh)) and big_enough:
             add_region(sh, "text", txt)
         else:
             statics.append(sh)
@@ -342,12 +424,15 @@ def _classify(slide, idx: int, n: int, ctx: dict, mode: str) -> dict:
     # labels and order of regions
     regions.sort(key=lambda r: (round(r["box"][1] / (H * 0.04)), r["box"][0]))
     labelled: set = set()
+    tick_labels = {c["label_shape"] for c in _choices(shapes, W, H)}  # "Information" / "Decision" next to a tick box are not the labels of a place
     for k, r in enumerate(regions, 1):
         r["id"] = f"r{k}"
-        lab = _label_for(r["box"], [s for s in statics if id(s) not in labelled], W, H)
+        lab = _label_for(r["box"], [s for s in statics if id(s) not in labelled and int(s.shape_id) not in tick_labels], W, H)
         if lab is not None:
             r["label"], r["label_shape"] = (_first_line(lab) if _words(_text(lab)) > 9 or "\n" in lab.text_frame.text.strip() else _text(lab)), int(lab.shape_id)
             labelled.add(id(lab))
+            if r["kind"] == "text" and not r.get("prompt") and IMAGE_LABEL.match(r["label"].strip()):
+                r["kind"] = "image"  # an empty box under the label "Image:" / "Bild:" is for a picture, not for text
         if r["kind"] == "table":
             sh = next(s for s in shapes if int(s.shape_id) == r["shape"])
             rows = sh.table.rows
@@ -391,7 +476,7 @@ def _classify(slide, idx: int, n: int, ctx: dict, mode: str) -> dict:
     free = _free_area(slide, title, region_ids, W, H) if role in ("content", "summary", "decision", "sources") else None
     choices = _choices(shapes, W, H) if role in ("content", "summary", "decision", "sources") else []
     return {"n": idx + 1, "choices": choices, "role": role, "title": ttext, "title_shape": int(title.shape_id) if title is not None else None, "layout": layout_name, "hidden": hidden,
-            "regions": regions, "free": free, "drops": drops, "static_words": static_words, "pictures": pics, "key": None}
+            "regions": regions, "free": free, "drops": drops, "notes": notes, "static_words": static_words, "pictures": pics, "key": None}
 
 
 def analyse(data: bytes, mode: str = "template") -> dict:

@@ -227,6 +227,7 @@ class Asset(Base):
     role: Mapped[str | None] = mapped_column(String(16), nullable=True)  # chart | diagram | photo | screenshot | table_image | scan | logo | decorative | other
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     legibility: Mapped[float | None] = mapped_column(Float, nullable=True)
+    information: Mapped[str | None] = mapped_column(Text, nullable=True)  # what the picture tells (facts with numbers), read by the analyst; feeds the analysis even if the picture is not shown
     treatment: Mapped[str | None] = mapped_column(String(10), nullable=True)  # use | redraw | discard (the analyst's advice)
     chart: Mapped[dict | None] = mapped_column(JSON, nullable=True)  # data read from a chart: type, title, unit, labels, series
     section_hints: Mapped[list | None] = mapped_column(JSON, nullable=True)

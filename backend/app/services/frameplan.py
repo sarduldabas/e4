@@ -105,6 +105,28 @@ def _look(ctx: Context, rid: str, data: bytes, plan: dict) -> tuple[list[dict], 
     return reads, by
 
 
+def _verify(ctx: Context, rid: str, data: bytes, plan: dict) -> tuple[list[dict], str, list[dict]]:
+    """Second look: the template-reader checks the FINISHED reading against the pictures (places, heading and notes drawn on each slide), as a reviewer who signs it off.
+    Returns (its reading, "vision" | "code", the gaps it names per slide)."""
+    fa = bp.facts(data)
+    pics = raster.pngs(data, 80) if raster.available() else []
+    slides = []
+    for i, f in enumerate(plan["frames"]):
+        img = ""
+        if i < len(pics):
+            img = "data:image/png;base64," + base64.b64encode(bp.annotate_final(pics[i], f, fa[i]["shapes"])).decode()
+        slides.append({"n": f["n"], "image": img, "shapes": fa[i]["shapes"], "layout_texts": fa[i]["layout_texts"], "code": bp.code_read(f)})
+    reads, by, gaps = [], "code", []
+    for k in range(0, len(slides), 6):
+        env = ctx.runner.run_env("template-reader", {"lang": "en", "mode": plan.get("mode", "template"), "stage": "verify", "slides": slides[k:k + 6]}, report_id=rid)
+        for r in env["output"].get("slides", []):
+            reads.append(r)
+            gaps += [{"n": r["n"], "gap": g} for g in r.get("gaps", [])]
+        if env.get("mode") == "llm":
+            by = "vision"
+    return reads, by, gaps
+
+
 def build_blueprint(ctx: Context, rid: str, data: bytes, mode: str) -> dict | None:
     """The blueprint of a PowerPoint template: the frames read by the program, checked by the eye of the template-reader, enriched with requirements and room, footer fields."""
     plan = fr.analyse(data, mode)
@@ -118,8 +140,18 @@ def build_blueprint(ctx: Context, rid: str, data: bytes, mode: str) -> dict | No
             plan, dis = bp.apply(data, plan, reads)
     except Exception:  # noqa: BLE001  the program's reading stands: a missing picture or model must never block the author
         by = "code"
+    ver = {"by": "code", "slides": len(plan["frames"]), "changes": [], "gaps": []}
+    if by == "vision":  # the first look has run: a second, independent look signs the finished reading off (or corrects it)
+        try:
+            reads, vby, gaps = _verify(ctx, rid, data, plan)
+            if reads and vby == "vision":
+                plan, changes = bp.apply(data, plan, reads)
+                ver = {"by": "vision", "slides": len(plan["frames"]), "changes": changes, "gaps": gaps}
+                dis += changes
+        except Exception as e:  # noqa: BLE001  the first reading stands
+            ver["error"] = f"{e.__class__.__name__}: {str(e)[:120]}"
     bp.enrich(plan)
-    plan["reading"] = {"by": by, "disagreements": dis, "fields": bp.fields(data, plan)}
+    plan["reading"] = {"by": by, "disagreements": dis, "verification": ver, "fields": bp.fields(data, plan)}
     return plan
 
 

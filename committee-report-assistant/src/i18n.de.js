@@ -1231,4 +1231,8 @@ export default {
  "Yes, start it": "Ja, starten",
  "Not now": "Jetzt nicht",
  "A new version can be started once the draft is ready and nothing is running.": "Eine neue Version lässt sich starten, sobald der Entwurf fertig ist und nichts läuft.",
+  "Rules only": "Nur Regeln",
+  "Every slide was looked at by the vision model next to its template slide{fixed}.": "Jede Folie wurde vom Vision-Modell neben ihrer Vorlagenfolie angesehen{fixed}.",
+  "{n} problems were fixed automatically": "{n} Probleme wurden automatisch behoben",
+  "The vision check did not run on this draft (no model reachable or no picture renderer on the server). Only the file rules were checked: please look at the exact view before you share it.": "Die Vision-Prüfung ist für diesen Entwurf nicht gelaufen (kein Modell erreichbar oder kein Bildrenderer auf dem Server). Es wurden nur die Dateiregeln geprüft: Bitte prüfen Sie die Originalansicht, bevor Sie den Bericht weitergeben.",
 };

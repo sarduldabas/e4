@@ -88,7 +88,98 @@ def make_columns_template() -> bytes:
     return buf.getvalue()
 
 
-CORPUS = {"blank": make_blank_template, "cto": make_cto_template, "single-box": make_single_box_template, "columns": make_columns_template}
+def _dark(prs, layout_idx=6):
+    """A slide on a dark background (white text): a template does not have to be white."""
+    s = prs.slides.add_slide(prs.slide_layouts[layout_idx])
+    bg = s.background.fill
+    bg.solid()
+    bg.fore_color.rgb = RGBColor(0x14, 0x1E, 0x32)
+    return s
+
+
+def _tx(slide, x, y, w, h, text, size=14, bold=False, italic=False, color=(255, 255, 255)):
+    tb = slide.shapes.add_textbox(*_fx(x, y, w, h))
+    tb.text_frame.word_wrap = True
+    for k, line in enumerate(text.split("\n")):  # one paragraph per line, as PowerPoint stores it
+        para = tb.text_frame.paragraphs[0] if k == 0 else tb.text_frame.add_paragraph()
+        r = para.add_run()
+        r.text, r.font.size, r.font.bold, r.font.italic = line, Pt(size), bold, italic
+        r.font.color.rgb = RGBColor(*color)
+    return tb
+
+
+def make_dark_cards_template() -> bytes:
+    """Dark 16:9 template: a 2x2 grid of cards (each card = a bold label on top of a grey prompt in its own text box), a heading drawn as a plain text box (no title placeholder)."""
+    prs = _prs()
+    c = _dark(prs)
+    _tx(c, 0.08, 0.35, 0.84, 0.15, "Strategie-Board 2027", 40, True)
+    _tx(c, 0.08, 0.55, 0.6, 0.08, "[Thema und Sitzungsdatum]", 18, italic=True, color=(160, 170, 190))
+    s = _dark(prs)
+    _tx(s, 0.06, 0.05, 0.88, 0.1, "Lage in vier Feldern", 30, True)
+    for k, (lab, prompt) in enumerate((("Markt", "[Wie entwickelt sich der Markt?]"), ("Wettbewerb", "[Wer sind die Wettbewerber?]"), ("Kosten", "[Welche Kosten fallen an?]"), ("Risiken", "[Was kann schiefgehen?]"))):
+        x, y = 0.06 + (k % 2) * 0.45, 0.2 + (k // 2) * 0.38
+        card = s.shapes.add_shape(1, *_fx(x, y, 0.43, 0.34))
+        card.fill.solid()
+        card.fill.fore_color.rgb = RGBColor(0x24, 0x34, 0x52)
+        card.line.fill.background()
+        _tx(s, x + 0.02, y + 0.02, 0.39, 0.06, lab, 18, True)
+        _tx(s, x + 0.02, y + 0.09, 0.39, 0.22, prompt, 14, italic=True, color=(150, 160, 180))
+    e = _dark(prs)
+    _tx(e, 0.3, 0.45, 0.4, 0.1, "Ende der Vorlage", 28, True)
+    buf = io.BytesIO()
+    prs.save(buf)
+    return buf.getvalue()
+
+
+def make_placeholder_only_43_template() -> bytes:
+    """4:3 template that draws everything with layout placeholders: title, a body placeholder per slide (empty, prompt only in the layout), a two-content slide, a footer text box with metadata."""
+    prs = Presentation()
+    prs.slide_width, prs.slide_height = Emu(9144000), Emu(6858000)
+    t = prs.slides.add_slide(prs.slide_layouts[0])
+    t.shapes.title.text = "Vorstandsvorlage"
+    t.placeholders[1].text = "[Titel der Vorlage]"
+    a = prs.slides.add_slide(prs.slide_layouts[1])
+    a.shapes.title.text = "Sachstand"
+    b = prs.slides.add_slide(prs.slide_layouts[3])
+    b.shapes.title.text = "Gegenüberstellung"
+    for sl in (a, b):
+        tb = sl.shapes.add_textbox(Emu(457200), Emu(6300000), Emu(8229600), Emu(300000))
+        tb.text_frame.text = "Stand: 01.01.2027 | Bereich: Exxx | Klassifizierung: VERTRAULICH"
+        tb.text_frame.paragraphs[0].runs[0].font.size = Pt(10)
+    buf = io.BytesIO()
+    prs.save(buf)
+    return buf.getvalue()
+
+
+def make_table_notes_template() -> bytes:
+    """Table-heavy template: a status table with fixed row labels, an optional slide with a red designer's note, tick boxes (empty squares with a label) and a chart slide."""
+    prs = _prs()
+    c = prs.slides.add_slide(prs.slide_layouts[0])
+    c.shapes.title.text = "Statusbericht"
+    c.placeholders[1].text = "[Projekt, Datum]"
+    s = prs.slides.add_slide(prs.slide_layouts[5])
+    s.shapes.title.text = "Projektstatus"
+    gf = s.shapes.add_table(4, 3, *_fx(0.06, 0.22, 0.88, 0.4))
+    for r, row in enumerate((("Bereich", "Status", "Kommentar"), ("Kosten", "", ""), ("Termine", "", ""), ("Qualität", "", ""))):
+        for k, v in enumerate(row):
+            gf.table.cell(r, k).text = v
+    o = prs.slides.add_slide(prs.slide_layouts[5])
+    o.shapes.title.text = "Zusatzinformation"
+    _tx(o, 0.06, 0.88, 0.88, 0.06, "Folie optional – nur bei Bedarf mit Bild füllen", 14, True, color=(220, 30, 30))
+    d = prs.slides.add_slide(prs.slide_layouts[5])
+    d.shapes.title.text = "Beschlussvorlage"
+    for k, lab in enumerate(("Information", "Entscheidung")):
+        box = d.shapes.add_shape(1, *_fx(0.62 + k * 0.17, 0.06, 0.03, 0.05))
+        box.fill.background()
+        box.line.color.rgb = RGBColor(0, 0, 0)
+        _tx(d, 0.66 + k * 0.17, 0.06, 0.13, 0.05, lab, 14, color=(0, 0, 0))
+    _tx(d, 0.06, 0.2, 0.88, 0.5, "Beschlussvorschlag:\n[Was soll der Ausschuss beschließen?]", 16, color=(60, 60, 60))
+    buf = io.BytesIO()
+    prs.save(buf)
+    return buf.getvalue()
+
+
+CORPUS = {"blank": make_blank_template, "cto": make_cto_template, "single-box": make_single_box_template, "columns": make_columns_template, "dark-cards": make_dark_cards_template, "placeholders-4x3": make_placeholder_only_43_template, "table-notes": make_table_notes_template}
 
 
 def fill_groups(plan: dict, lang: str = "en") -> dict:

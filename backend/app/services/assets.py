@@ -94,6 +94,9 @@ def assess(ctx: Context, rid: str, base: dict, sections: list[dict]) -> dict:
                     continue
                 stats["looked_at"] += 1
                 a.role, a.description, a.legibility, a.treatment, a.section_hints, a.analysed = r["role"], r["description"], r["legibility"], r["treatment"], r["section_keys"], True
+                a.information = r.get("information") or None
+                if r.get("table") and not a.table:
+                    a.table = r["table"]
                 if r["treatment"] == "discard":
                     stats["discarded"] += 1
                 if r.get("chart"):
@@ -106,7 +109,7 @@ def assess(ctx: Context, rid: str, base: dict, sections: list[dict]) -> dict:
                         data, w, h = cropped
                         sha = hashlib.sha1(data).hexdigest()
                         child = Asset(report_id=rid, source_id=a.source_id, kind="image", caption=a.caption, width=w, height=h, context=a.context, origin="crop", locator=a.locator, parent_id=a.id,
-                                      role=a.role, description=a.description, legibility=a.legibility, treatment=a.treatment, chart=a.chart, section_hints=a.section_hints, analysed=True,
+                                      role=a.role, description=a.description, legibility=a.legibility, treatment=a.treatment, chart=a.chart, section_hints=a.section_hints, analysed=True, information=a.information, table=a.table,
                                       sha=sha, rights=a.rights)
                         s.add(child)
                         s.flush()
@@ -169,14 +172,80 @@ def chart_evidence(ctx: Context, rid: str, sections: list[dict]) -> int:
                     a.caption = (a.caption or title)[:300]
         if added:
             log_event(s, rid, "chart_data_added", evidence=added)
+    return added + image_evidence(ctx, rid, sections)
+
+
+def image_evidence(ctx: Context, rid: str, sections: list[dict]) -> int:
+    """What the pictures tell enters the ledger as evidence, whether or not the picture is shown on a slide: a scanned page's table, the finding of a diagram, the text of a
+    screenshot. Charts are handled by `chart_evidence` (their numbers become number evidence); this covers everything else the analyst read."""
+    added = 0
+    sec_words = {x["key"]: _words(x["title"] + " " + x.get("purpose", "")) for x in sections}
+    with ctx.db.session() as s:
+        have = {e.locator for e in s.query(Evidence).filter_by(report_id=rid).filter(Evidence.locator.like("Bild:%")).all()}
+        for a in s.query(Asset).filter(Asset.report_id == rid, Asset.kind == "image", Asset.analysed.is_(True)).all():
+            if a.user_choice == "skip" or (a.role or "") in ("logo", "decorative"):
+                continue
+            loc = f"Bild: {a.id}"
+            if loc in have:
+                continue
+            facts = []
+            if a.information:
+                facts.append(a.information)
+            elif a.description and not a.chart and (a.role or "") in ("diagram", "screenshot", "table_image") and a.legibility is not None and a.legibility >= 0.5 and a.origin != "crop":
+                facts.append(a.description)  # an older assessment without "information": the description is what is known
+            tbl = a.table if isinstance(a.table, list) and len(a.table) >= 2 else None
+            if not facts and not tbl:
+                continue
+            if a.treatment == "discard" and a.description and a.description.startswith(("(ersetzt", "(replaced")):
+                continue  # the crop made from it carries the same information
+            hint = (a.section_hints or [None])[0]
+            text = " ".join(facts) + " " + (a.caption or "") + " " + (a.context or "")
+            key = hint or max(sec_words, key=lambda k: len(sec_words[k] & _words(text)), default="_general")
+            if not hint and sec_words and not (sec_words.get(key, set()) & _words(text)):
+                key = "_general"
+            src = s.get(Source, a.source_id) if a.source_id else None
+            where = f"{src.title}, {a.locator}" if src and a.locator else (src.title if src else (a.locator or ""))
+            for f in facts:
+                s.add(Evidence(report_id=rid, section_key=key, origin="document", source_id=a.source_id, kind="fact", statement=f"{a.caption + ': ' if a.caption else ''}{f}"[:300],
+                               quote=f[:300], locator=loc, confidence=0.7))
+                added += 1
+            if tbl:
+                head = [str(c) for c in tbl[0]]
+                for row in tbl[1:13]:
+                    cells = [str(c) for c in row]
+                    if not any(cells):
+                        continue
+                    st = "; ".join(f"{h}: {c}" for h, c in zip(head, cells) if c)
+                    s.add(Evidence(report_id=rid, section_key=key, origin="document", source_id=a.source_id, kind="fact", statement=f"{a.caption or 'Tabelle'} ({where}): {st}"[:300],
+                                   quote=st[:300], locator=loc, confidence=0.7))
+                    added += 1
+        if added:
+            log_event(s, rid, "image_evidence_added", evidence=added)
     return added
 
 
 # --------------------------------------------------------------------------- curate
+def usable_on_slide(a: Asset) -> bool:
+    """Whether a picture may be shown on a slide at all: readable at slide size, and one figure, not a whole page or screen. What it tells goes into the analysis in any case."""
+    if a.kind != "image":
+        return True
+    if a.treatment == "discard" or (a.legibility is not None and a.legibility < 0.4) or (a.role or "") in ("logo", "decorative", "scan"):
+        return False
+    w, h = a.width or 0, a.height or 0
+    if w and h:
+        if min(w, h) < 160 or w < 380:  # too few pixels to be readable at the width of a slide
+            return False
+        page_like = 0.6 <= w / h <= 0.8 and h >= 900 and a.origin != "crop" and (a.role or "") in ("screenshot", "other", "table_image", "")
+        if page_like:
+            return False
+    return True
+
+
 def curate(ctx: Context, rid: str, base: dict, sections: list[dict]) -> int:
     with ctx.db.session() as s:
         srcs = {x.id: x.title for x in s.query(Source).filter_by(report_id=rid).all()}
-        rows = [a for a in s.query(Asset).filter_by(report_id=rid).all() if a.user_choice != "skip" and a.treatment != "discard" and not (a.kind == "image" and not a.key)]
+        rows = [a for a in s.query(Asset).filter_by(report_id=rid).all() if a.user_choice != "skip" and a.treatment != "discard" and not (a.kind == "image" and not a.key)
+                and (a.user_choice == "use" or usable_on_slide(a))]
         rows.sort(key=lambda a: (a.user_choice != "use", -((a.width or 0) * (a.height or 0)), a.id))
         cand = [{"id": a.id, "kind": a.kind, "caption": a.caption, "context": (a.context or "")[:500], "source_label": srcs.get(a.source_id, ""), "width": a.width, "height": a.height,
                  "role": a.role or "", "description": a.description or "", "legibility": a.legibility, "treatment": a.treatment or "", "origin": a.origin or "",
@@ -206,7 +275,8 @@ def curate_new(ctx: Context, rid: str, base: dict, sections: list[dict], new_ids
     """Material added after the first draft: the curator looks at the NEW pictures only. What it chose before, and what the author decided, stays as it is."""
     with ctx.db.session() as s:
         srcs = {x.id: x.title for x in s.query(Source).filter_by(report_id=rid).all()}
-        rows = [a for a in s.query(Asset).filter_by(report_id=rid).all() if a.id in new_ids and a.user_choice != "skip" and a.treatment != "discard" and not (a.kind == "image" and not a.key)]
+        rows = [a for a in s.query(Asset).filter_by(report_id=rid).all() if a.id in new_ids and a.user_choice != "skip" and a.treatment != "discard" and not (a.kind == "image" and not a.key)
+                and (a.user_choice == "use" or usable_on_slide(a))]
         room = {sec["key"]: max(0, 3 - s.query(Asset).filter_by(report_id=rid, section_key=sec["key"], chosen=True).count()) for sec in sections}
         cand = [{"id": a.id, "kind": a.kind, "caption": a.caption, "context": (a.context or "")[:500], "source_label": srcs.get(a.source_id, ""), "width": a.width, "height": a.height,
                  "role": a.role or "", "description": a.description or "", "legibility": a.legibility, "treatment": a.treatment or "", "origin": a.origin or "",
@@ -230,6 +300,8 @@ def slide_assets(s, rid: str, section_key: str) -> list[Asset]:
     out = []
     for a in s.query(Asset).filter_by(report_id=rid, section_key=section_key, chosen=True).all():
         if a.user_choice == "skip" or a.kind == "chart" or (a.kind == "image" and not a.key):
+            continue
+        if a.user_choice != "use" and not usable_on_slide(a):
             continue
         if a.kind == "image" and a.treatment == "redraw" and a.chart and a.user_choice != "use":
             continue

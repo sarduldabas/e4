@@ -17,7 +17,7 @@ import math
 from pptx import Presentation
 from pptx.enum.shapes import PP_PLACEHOLDER
 
-from . import fidelity, frames, raster
+from . import fidelity, frames, package_check, raster, reference
 from .textfit import FLOOR_PT
 
 PIXEL_LIMIT = 0.004  # share of the pixels outside the places that may differ (anti-aliasing, a slide number)
@@ -57,7 +57,7 @@ def _masks(template: bytes, plan: dict) -> dict[int, list[tuple[float, float, fl
         if f["role"] == "cover":
             boxes += [[int(sh.left or 0), int(sh.top or 0), int(sh.width or 0), int(sh.height or 0)] for sh in sl.shapes if sh.has_text_frame and sh.text_frame.text.strip()]
         for sh in sl.shapes:
-            if frames._ph(sh) in (PP_PLACEHOLDER.SLIDE_NUMBER, PP_PLACEHOLDER.DATE) or int(sh.shape_id) in f.get("drops", []):
+            if frames._ph(sh) in (PP_PLACEHOLDER.SLIDE_NUMBER, PP_PLACEHOLDER.DATE) or int(sh.shape_id) in f.get("drops", []) or int(sh.shape_id) in f.get("notes", []):
                 boxes.append([int(sh.left or 0), int(sh.top or 0), int(sh.width or 0), int(sh.height or 0)])
         if plan.get("mode") == "previous" and f.get("title_shape"):
             t = next((sh for sh in sl.shapes if int(sh.shape_id) == int(f["title_shape"])), None)
@@ -176,8 +176,8 @@ def structure(template: bytes, deck: bytes, plan: dict) -> list[dict]:
     for i, (sl, n) in enumerate(zip(slides, names), 1):
         if n.startswith("frr:x"):
             lay = sl.slide_layout
-            if lay.name not in content_layouts or any(sh.shape_type == 13 for sh in lay.shapes):
-                out.append({"kind": "order", "slide": i, "message": f"The additional slide {i} sits on the layout '{lay.name}', which is not one of the template's content layouts."})
+            if reference.layout_covers(lay, int(prs.slide_width), int(prs.slide_height)) or reference._layout_is_title(lay):
+                out.append({"kind": "order", "slide": i, "message": f"The additional slide {i} sits on the layout '{lay.name}', which is a picture or title layout of the template (its cover)."})
         d = _digest(sl)
         if d in seen and not (n.endswith(":p1") and names[seen[d] - 1].endswith(":p1")):  # two untouched slides of the template may look alike; copies may not
             out.append({"kind": "duplicate", "slide": i, "message": f"Slide {i} is a copy of slide {seen[d]}."})
@@ -208,13 +208,14 @@ def type_issues(template: bytes, deck: bytes, plan: dict) -> list[dict]:
 
 
 def inspect(template: bytes, deck: bytes, plan: dict, pixels: bool = True) -> dict:
-    issues: list[dict] = [{"kind": "shapes", "slide": None, "message": m} for m in fidelity.check_frames(template, deck)]
+    issues: list[dict] = [{"kind": "shapes", "slide": None, "message": m} for m in fidelity.check_frames(template, deck, plan)]
     issues += prompt_leftovers(template, deck, plan)
     issues += structure(template, deck, plan)
     issues += type_issues(template, deck, plan)
     px = pixel_diff(template, deck, plan) if pixels else None
     issues += px or []
     issues += overfull(deck)
-    checked = ["shapes", "prompts", "boxes", "order", "type"] + (["pixels"] if px is not None else [])
+    issues += [{"kind": "package", "slide": None, "message": m} for m in package_check.check(deck)]  # what makes PowerPoint offer to "repair" the file
+    checked = ["shapes", "prompts", "boxes", "order", "type", "package"] + (["pixels"] if px is not None else [])
     score = max(0.0, 1.0 - 0.1 * len(issues))
     return {"ok": not issues, "score": round(score, 2), "issues": issues, "checked": checked}

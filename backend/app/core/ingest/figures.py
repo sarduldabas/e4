@@ -64,7 +64,7 @@ def _cluster(boxes: list[tuple], gap: float) -> list[tuple]:
     return boxes
 
 
-def pdf_figures(doc, page_texts: list[str], opts: Options, *, max_figures: int = 40) -> list[Image]:
+def pdf_figures(doc, page_texts: list[str], opts: Options, *, max_figures: int = 40, skip: set[int] | None = None) -> list[Image]:
     """Figures of a PDF as cropped pictures. `doc` is an open pypdfium2 document."""
     try:
         import pypdfium2.raw as raw
@@ -74,6 +74,8 @@ def pdf_figures(doc, page_texts: list[str], opts: Options, *, max_figures: int =
     for i in range(min(len(doc), opts.max_pages)):
         if len(out) >= max_figures:
             break
+        if skip and i in skip:
+            continue
         page = doc[i]
         try:
             w, h = page.get_size()
@@ -85,6 +87,8 @@ def pdf_figures(doc, page_texts: list[str], opts: Options, *, max_figures: int =
                 if r - l < 4 and t - b < 4:
                     continue
                 if obj.type == raw.FPDF_PAGEOBJ_IMAGE:
+                    if (r - l) * (t - b) >= 0.8 * area:  # a picture of the whole page is a scan, not a figure
+                        continue
                     if (r - l) * (t - b) >= 0.02 * area and (r - l) > 0.12 * w and (t - b) > 0.08 * h:
                         pics.append(box)
                 elif (r - l) * (t - b) < 0.6 * area:  # a frame around the whole page is not a figure
@@ -140,3 +144,36 @@ def _text(tp, l: float, b: float, r: float, t: float) -> str:
         return " ".join(tp.get_text_bounded(left=l, bottom=b, right=r, top=t).split())
     except Exception:  # noqa: BLE001
         return ""
+
+
+MIN_FIGURE_PX = 1100  # a figure is re-cut at least this wide, so that its text is readable at the width it takes on a slide
+
+
+def render_region(pdf: bytes, page_no: int, box: tuple[float, float, float, float], *, min_px: int = MIN_FIGURE_PX, max_px: int = 3000) -> tuple[bytes, int, int] | None:
+    """A region of one PDF page (box as fractions of the page, 0,0 = top left) rendered at a resolution that makes it readable. PNG."""
+    try:
+        import pypdfium2 as pdfium
+
+        doc = pdfium.PdfDocument(pdf)
+        try:
+            page = doc[page_no - 1]
+            w, h = page.get_size()
+            x0, y0, x1, y1 = (max(0.0, min(1.0, v)) for v in box)
+            if x1 - x0 < 0.05 or y1 - y0 < 0.05:
+                return None
+            target = max(min_px, min(max_px, int(w * (x1 - x0) * 2.0)))  # at least twice the native size when the source allows, never below min_px
+            scale = min(6.0, target / (w * (x1 - x0)))
+            full = page.render(scale=scale).to_pil().convert("RGB")
+            pil = full.crop((int(x0 * full.width), int(y0 * full.height), int(x1 * full.width), int(y1 * full.height)))
+            page.close()
+        finally:
+            doc.close()
+        if pil.width < 120 or pil.height < 80:
+            return None
+        if max(pil.size) > max_px:
+            pil.thumbnail((max_px, max_px))
+        out = io.BytesIO()
+        pil.save(out, "PNG", optimize=True)
+        return out.getvalue(), pil.width, pil.height
+    except Exception:  # noqa: BLE001
+        return None

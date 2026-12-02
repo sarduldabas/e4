@@ -103,6 +103,21 @@ def is_cover(slide, index: int, layout_has_title_slide: bool) -> bool:
     return layout_has_title_slide or words <= 40
 
 
+def layout_covers(layout, width: int, height: int, share: float = 0.2) -> bool:
+    """A layout that is a picture page (the cover's car): a picture over a fifth of the slide, or a picture as its background. A small logo in a corner is not one: the content layouts have it too."""
+    A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+    P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
+    bg = layout._element.find(f".//{P}bg")
+    if bg is not None and bg.find(f".//{A}blipFill") is not None:
+        return True
+    for sh in layout.shapes:
+        if sh.shape_type == MSO_SHAPE_TYPE.PICTURE and sh.width and sh.height and sh.width * sh.height >= share * width * height:
+            return True
+        if sh.has_text_frame is False and getattr(sh, "_element", None) is not None and sh._element.find(f".//{A}blipFill") is not None and sh.width and sh.height and sh.width * sh.height >= share * width * height:
+            return True  # a shape filled with a picture
+    return False
+
+
 def _layout_is_title(layout) -> bool:
     types = {_ph_type(p) for p in layout.placeholders}
     return PP_PLACEHOLDER.CENTER_TITLE in types or (PP_PLACEHOLDER.SUBTITLE in types)
@@ -285,7 +300,7 @@ def cover_shapes(slide) -> tuple[object | None, object | None]:
         if texts:
             title = max(texts, key=lambda sh: (_font_px(sh), len(_text(sh))))
     if sub is None:
-        rest = [sh for sh in slide.shapes if _text(sh) and sh is not title and _ph_type(sh) not in EDGE and (sh.top or 0) >= ((title.top or 0) if title is not None else 0)]
+        rest = [sh for sh in slide.shapes if _text(sh) and (title is None or sh.shape_id != title.shape_id) and _ph_type(sh) not in EDGE and (sh.top or 0) >= ((title.top or 0) if title is not None else 0)]
         if rest:
             sub = min(rest, key=lambda sh: sh.top or 0)
     return title, sub
@@ -322,14 +337,20 @@ def _fresh_ids(tree, el) -> None:
         nxt += 1
 
 
-def add_furniture(slide, ref) -> None:
-    """Copies what repeats on the reference's content slides of this layout (ref: a Proto, or the Reference itself) onto a new content slide, behind the content."""
+def add_furniture(slide, ref, floor: float | None = None) -> None:
+    """Copies what repeats on the reference's content slides of this layout (ref: a Proto, or the Reference itself) onto a new content slide, behind the content.
+    `floor` (a share of the slide height, e.g. 0.85): only the footer zone and small pictures (a logo) are copied. In a template whose content slides repeat their headings, labels and
+    boxes, those are the furniture too; an additional slide must not get them."""
     tree = slide.shapes._spTree
     at = 2
     layout_edge = {}
     for sh in slide.slide_layout.placeholders:
         layout_edge.setdefault(_ph_type(sh), sh)
+    pres = slide.part.package.presentation_part.presentation
+    W, H = int(pres.slide_width), int(pres.slide_height)
     for f in ref.furniture:
+        if floor is not None and f.kind in ("pic", "xml") and not (f.top >= floor * H or (f.kind == "pic" and f.width * f.height < 0.05 * W * H)):
+            continue
         try:
             if f.kind == "pic":
                 pic = slide.shapes.add_picture(io.BytesIO(f.blob), f.left, f.top, f.width, f.height)

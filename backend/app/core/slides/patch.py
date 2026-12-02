@@ -18,7 +18,7 @@ from pptx.enum.shapes import PP_PLACEHOLDER
 from pptx.text.text import _Paragraph
 from pptx.util import Emu, Pt
 
-from . import frames
+from . import frames, package_check
 from .textfit import FLOOR_PT, shorten
 
 OPS = ("set_text", "set_size", "set_box", "clear", "delete_slide")
@@ -209,6 +209,7 @@ def apply(deck: bytes, template: bytes, plan: dict, ops: list[dict]) -> tuple[by
         if sl is not None:
             _delete_slide(prs, sl)
             done.append(op)
+    package_check.sync_sections(prs)
     buf = io.BytesIO()
     prs.save(buf)
     return buf.getvalue(), done, bad
