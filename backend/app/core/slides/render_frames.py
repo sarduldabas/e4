@@ -253,7 +253,47 @@ class Page:
         self.free: dict | None = None             # a spec drawn into the free area (frames without places, or leftovers on an additional slide)
         self.extra = False                        # an additional slide: the places of the frame are taken off
         self.spec: dict = {}
+        self.moved: dict[str, dict] = {}          # image places whose picture could not be read there: it is on a slide of its own (region id -> its block)
         self.spill: list[str] = []                # points that did not fit the slide of a summary or decision frame: they go to the speaker notes, not onto copies of the slide
+
+
+def tick_box(sl, box) -> None:
+    """An X in a tick box of the template (the box keeps its look; it only gets the mark)."""
+    from pptx.enum.text import PP_ALIGN
+    from pptx.dml.color import RGBColor
+
+    size = max(10, min(18, int(box.height / 12700 * 0.62)))
+    target = box
+    if not (getattr(box, "has_text_frame", False) and box.has_text_frame):
+        target = sl.shapes.add_textbox(box.left, box.top, box.width, box.height)
+    tf = target.text_frame
+    body = tf._txBody
+    for p in body.findall(_q("p")):
+        body.remove(p)
+    p = etree.SubElement(body, _q("p"))
+    pPr = etree.SubElement(p, _q("pPr"))
+    pPr.set("algn", "ctr")
+    pPr.set("marL", "0")
+    pPr.set("indent", "0")
+    etree.SubElement(pPr, _q("buNone"))
+    r = etree.SubElement(p, _q("r"))
+    rPr = etree.SubElement(r, _q("rPr"))
+    rPr.set("lang", "en-GB")
+    rPr.set("sz", str(size * 100))
+    rPr.set("b", "1")
+    fill = etree.SubElement(rPr, _q("solidFill"))
+    etree.SubElement(fill, _q("srgbClr")).set("val", "000000")
+    etree.SubElement(r, _q("t")).text = "X"
+    bp = body.find(_q("bodyPr"))
+    if bp is None:
+        bp = etree.SubElement(body, _q("bodyPr"))
+        body.insert(0, bp)
+    for k in ("lIns", "rIns", "tIns", "bIns"):
+        bp.set(k, "0")
+    bp.set("anchor", "ctr")
+    bp.set("wrap", "none")
+    for ch in list(bp):
+        bp.remove(ch)
 
 
 class FrameDeck(Deck):
@@ -301,41 +341,7 @@ class FrameDeck(Deck):
 
     def _tick(self, sl, box) -> None:
         """An X in a tick box of the template (the box keeps its look; it only gets the mark)."""
-        from pptx.enum.text import PP_ALIGN
-        from pptx.dml.color import RGBColor
-
-        size = max(10, min(18, int(box.height / 12700 * 0.62)))
-        target = box
-        if not (getattr(box, "has_text_frame", False) and box.has_text_frame):
-            target = sl.shapes.add_textbox(box.left, box.top, box.width, box.height)
-        tf = target.text_frame
-        body = tf._txBody
-        for p in body.findall(_q("p")):
-            body.remove(p)
-        p = etree.SubElement(body, _q("p"))
-        pPr = etree.SubElement(p, _q("pPr"))
-        pPr.set("algn", "ctr")
-        pPr.set("marL", "0")
-        pPr.set("indent", "0")
-        etree.SubElement(pPr, _q("buNone"))
-        r = etree.SubElement(p, _q("r"))
-        rPr = etree.SubElement(r, _q("rPr"))
-        rPr.set("lang", "en-GB")
-        rPr.set("sz", str(size * 100))
-        rPr.set("b", "1")
-        fill = etree.SubElement(rPr, _q("solidFill"))
-        etree.SubElement(fill, _q("srgbClr")).set("val", "000000")
-        etree.SubElement(r, _q("t")).text = "X"
-        bp = body.find(_q("bodyPr"))
-        if bp is None:
-            bp = etree.SubElement(body, _q("bodyPr"))
-            body.insert(0, bp)
-        for k in ("lIns", "rIns", "tIns", "bIns"):
-            bp.set(k, "0")
-        bp.set("anchor", "ctr")
-        bp.set("wrap", "none")
-        for ch in list(bp):
-            bp.remove(ch)
+        tick_box(sl, box)
 
     def _plain_layout(self):
         """The layout for a slide the template does not have (an additional section, the sources): the layout that the template's own content slides use most, and never a picture page (the
@@ -665,15 +671,18 @@ class FrameDeck(Deck):
         gf.chart.replace_data(data)
 
     def _too_small(self, region: dict, blk: dict) -> bool:
-        """Would the picture fill less than a third of its place (it is much taller or wider than the place)? Then it cannot be read there."""
+        """Can the picture be read in this place? A figure (chart, plan, timeline, flowchart, screenshot) must be shown wide enough for its writing: how wide depends on how fine it is
+        (pictures.character), not on the size of the template's box. A photo only must not be a speck. If not, it gets a slide of its own - a senior reader sees a figure he can read or none."""
         from . import pictures
 
         data = self._images.get(blk.get("asset_id"))
         if not data:
             return False
         try:
-            _, iw, ih = pictures.apply_crop(data, blk.get("crop"))
             x, y, w, h = [int(v) for v in region["box"]]
+            if not pictures.readable_in(data, blk.get("crop"), w, h, int(self.prs.slide_width)):
+                return True
+            _, iw, ih = pictures.apply_crop(data, blk.get("crop"))
             pw, ph = pictures.fit(w, h, iw, ih)
         except Exception:  # noqa: BLE001
             return False
@@ -815,9 +824,11 @@ class FrameDeck(Deck):
             tchunks[r["id"]] = parts or [[]]
         for b in tables[len(table_r):] + charts[len(chart_r):] + images[len(image_r):]:
             left.append(b)
-        for r, b in zip(image_r, images):  # a picture that would be too small in its place to read (a tall flowchart in half a box) is also shown at full size on a slide of its own
+        moved: dict[str, dict] = {}
+        for r, b in zip(image_r, images):  # a picture that cannot be read in its place (a long timeline in a short box, a tall flowchart in half a box) goes to a slide of its own, as large as the slide allows
             if self._too_small(r, b) and b not in left:
                 left.append(b)
+                moved[r["id"]] = b
         spill: list[str] = []
         if f["role"] in ("summary", "decision"):  # one slide by nature: what does not fit is not repeated on copies of the slide (five slides with the same heading), it goes to the notes
             for r in text_r:
@@ -848,14 +859,18 @@ class FrameDeck(Deck):
                 for r, b in zip(chart_r, charts):
                     p.chart[r["id"]] = b["chart"]
                 for r, b in zip(image_r, images):
-                    p.image[r["id"]] = b
+                    if r["id"] not in moved:
+                        p.image[r["id"]] = b
+                p.moved = moved
             pages.append(p)
         if left:
             ex = Page()
             ex.extra = True
             kinds = {"bullets", "kpis", "callout", "table", "chart", "image"}
             lay = self._layout_for(left)
-            ex.free = normalise({**spec, "layout": lay, "blocks": [self._slot(b, lay, i, left) for i, b in enumerate(left)], "title": spec.get("title", "")}, self.lang)[0]
+            only = [b for b in left if b["type"] == "image"]
+            fig_title = (only[0].get("caption") or "").strip() if len(left) == 1 and only else ""  # a slide that shows one figure is headed by what the figure is, not by the heading of the slide it came from
+            ex.free = normalise({**spec, "layout": lay, "blocks": [self._slot(b, lay, i, left) for i, b in enumerate(left)], "title": shorten(fig_title, 90) if fig_title else spec.get("title", "")}, self.lang)[0]
             ex.spec = spec
             pages.append(ex)
         return pages
@@ -919,7 +934,12 @@ class FrameDeck(Deck):
             if sh is None:
                 continue
             if rid not in used:
-                if first and r["kind"] in ("chart", "image"):  # the slide has the place, the report has nothing for it: marker (label stays)
+                if first and rid in pg.moved:  # the picture is on a slide of its own (as large as it needs): the place says so, in the words of the picture
+                    _remove(sl, sh)
+                    cap = (pg.moved[rid].get("caption") or "").strip()
+                    ref = _t(self.lang, "Abbildung auf der Folgefolie", "Figure on the following slide")
+                    self._marker_box(sl, r, f"{ref}: {shorten(cap, 120)}" if cap else ref)
+                elif first and r["kind"] in ("chart", "image"):  # the slide has the place, the report has nothing for it: marker (label stays)
                     _remove(sl, sh)
                     self._marker_box(sl, r)
                 elif first and r["kind"] in ("text", "lead"):  # the place and its label are the template's: they stay, with the topic / decision / marker in them
@@ -965,7 +985,7 @@ class FrameDeck(Deck):
                 self.place_image(list(self.prs.slides).index(sl), lay[b["slot"]], self._images.get(b["asset_id"], b"") or b"", b.get("caption", ""), b.get("crop")) if self._images.get(b["asset_id"]) else None
         cv.fscale = 1.0
 
-    def _marker_box(self, sl, r: dict) -> None:
+    def _marker_box(self, sl, r: dict, text: str | None = None) -> None:
         """A chart or picture place with nothing to show: the template's sample figures or picture go, a visible marker takes their place (the label stays)."""
         from .render_pptx import _frame, _run
 
@@ -973,7 +993,7 @@ class FrameDeck(Deck):
         tb = sl.shapes.add_textbox(Emu(x), Emu(y), Emu(w), Emu(h))
         tf = _frame(tb, margin=91440)
         tf.vertical_anchor = 3  # middle
-        _run(tf.paragraphs[0], self._marker(), size=18, color=self.c["muted"], font=self.font_b, cv=self.cv)
+        _run(tf.paragraphs[0], text or self._marker(), size=18 if not text else 16, color=self.c["muted"], font=self.font_b, cv=self.cv)
 
     def _clear_drops(self, sl, f: dict) -> None:
         """A previous report as the template: its own figures and source lines in fixed texts must not stay in the new report."""

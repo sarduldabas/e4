@@ -59,3 +59,66 @@ def fit(slot_w: float, slot_h: float, pic_w: int, pic_h: int) -> tuple[float, fl
     """The size of a picture inside a slot: as large as fits, never stretched."""
     k = min(slot_w / pic_w, slot_h / pic_h)
     return pic_w * k, pic_h * k
+
+
+# ----------------------------------------------------------------------------- can it be read where it is shown?
+def character(data: bytes) -> dict:
+    """What kind of picture this is and how fine its details are, found in code from the pixels (no model, no template):
+    kind    "photo" (rich in colours: a person, a building, a product - fine at any size) or "figure" (few flat colours: a chart, a plan, a flowchart, a table, a screenshot - its writing must be readable)
+    detail  "low" | "medium" | "high": how much fine structure (lines, small writing) there is for each part of the picture; a timeline with a hundred rows is "high"
+    Never raises: a picture that cannot be read is treated as a medium figure."""
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            im.load()
+            w0, h0 = im.size
+            g = im.convert("RGB")
+            k = 1000 / max(w0, h0)
+            small = g.resize((max(1, int(w0 * min(1, k))), max(1, int(h0 * min(1, k)))))
+    except Exception:  # noqa: BLE001
+        return {"kind": "figure", "detail": "medium", "ink": 0.0}
+    sw, sh = small.size
+    post = small.point(lambda v: (v >> 4) << 4)  # 16 levels per channel: antialiasing and soft shadows do not make a figure look like a photo
+    counts = sorted(post.getcolors(maxcolors=sw * sh) or [], reverse=True)
+    total = max(1, sw * sh)
+    top = sum(c for c, _ in counts[:12]) / total
+    kind = "figure" if top >= 0.80 else "photo"
+    # the share of pixels that sit on a sharp edge (small writing, thin lines, grid): a measure of how much fine structure the picture carries
+    grey = small.convert("L")
+    px = grey.load()
+    edges = 0
+    for y in range(0, sh - 1, 2):
+        for x in range(0, sw - 1, 2):
+            v = px[x, y]
+            if abs(v - px[x + 1, y]) > 48 or abs(v - px[x, y + 1]) > 48:
+                edges += 1
+    ink = edges / max(1, (sw // 2) * (sh // 2))
+    longest = max(w0, h0)
+    # many pixels with many edges = an A3 plan or a long timeline squeezed into one picture; a few shapes with big writing = low
+    if kind == "photo":
+        detail = "low"
+    elif ink >= 0.09 or (ink >= 0.05 and longest >= 1800):
+        detail = "high"
+    elif ink >= 0.035 or longest >= 1400:
+        detail = "medium"
+    else:
+        detail = "low"
+    return {"kind": kind, "detail": detail, "ink": round(ink, 4)}
+
+
+# the least share of the slide's width a figure must be shown at, for its writing to be read: dense plans need nearly the whole width
+NEED_SHARE = {"photo": 0.0, "low": 0.28, "medium": 0.45, "high": 0.70}
+
+
+def needs_share(data: bytes, crop: dict | None = None) -> float:
+    c = character(apply_crop(data, crop)[0] if crop else data)
+    return NEED_SHARE["photo"] if c["kind"] == "photo" else NEED_SHARE[c["detail"]]
+
+
+def readable_in(data: bytes, crop: dict | None, box_w: float, box_h: float, slide_w: float) -> bool:
+    """Is the picture, fitted into a box of this size, shown wide enough to read? (a figure must reach its share of the slide's width; a photo only must not be a speck)"""
+    cut, iw, ih = apply_crop(data, crop)
+    pw, ph = fit(box_w, box_h, iw, ih)
+    c = character(cut)
+    if c["kind"] == "photo":
+        return pw * ph >= 0.04 * slide_w * slide_w * 0.5625 and pw >= 0.12 * slide_w
+    return pw >= NEED_SHARE[c["detail"]] * slide_w

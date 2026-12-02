@@ -49,6 +49,9 @@ class PlacePicture(BaseModel):
     source: str = ""
     width: int = 0
     height: int = 0
+    kind: str = ""  # found in code from the pixels: "photo" or "figure" (chart, plan, timeline, flowchart, screenshot)
+    detail: str = ""  # low | medium | high: how fine the writing and lines of a figure are
+    needs: str = "any"  # "full": a dense figure that is read only on a whole slide; "large": needs a wide place; "any": any place that is not tiny (options are already limited to these)
     aspect: float = 0.0  # width / height
     pinned: bool = True  # the author asked for this picture
     suggested_crop: dict | None = None  # {x, y, w, h}: empty margins removed (found in code)
@@ -111,6 +114,10 @@ For each picture choose ONE of its "options" (the backend has checked that the t
   needs the room, or when the slide that fits has too much text. Then write a short "title" that says what the picture proves or means for the section's message (a statement, e.g. "Die Anlage steht bereits in Wolfsburg"), never only what is on it
   ("red car", "diagram", "screenshot"), and never the file name or the alt text; no numbers that are not in the claims,
   and pick up to 3 "claim_ids" from the section's claims that the picture illustrates (they appear beside the picture).
+
+Readability comes first. A senior reader must be able to read every label of a figure without zooming. "needs" tells you what the picture demands (found in code from its pixels; the options are
+already limited to places where it is large enough): "full" = a dense timeline, plan or table: it gets a slide of its own, as large as the slide allows, and nothing is placed beside it; "large" = needs a wide
+place. Look at the picture yourself too: if its writing would be too small in the layout you pick, choose a larger option. Never choose a place for a picture just because it is free.
 
 Layout and look:
 - Wide pictures (aspect above 2) work in a "top" layout (image-wide) or full width; ordinary landscape pictures beside the text; portrait pictures (aspect below 0.9) in the narrow layout.

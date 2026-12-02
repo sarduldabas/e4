@@ -85,17 +85,29 @@ def _remove(ctx: Context, rid: str, asset_ids: set[str]) -> list[dict]:
 
 
 # --------------------------------------------------------------------------- options and placement
+# a figure that is read for its writing is not squeezed next to text: how much of the slide it needs depends on how fine it is (code: pictures.character), not on any template
+def _layouts_for(pic: dict) -> tuple[tuple, tuple]:
+    """(layouts beside text, layouts on a slide of its own) that show this picture large enough to read it."""
+    need = pic.get("needs", "any")
+    if need == "full":
+        return (), ("image-full", "image-wide")  # a dense plan or timeline: the whole slide (or the full width)
+    if need == "large":
+        return ("image-wide",), ("image-full", "image-wide", "image-callout")
+    return BESIDE, OWN
+
+
 def _options(slides: list[dict], pic: dict, lang: str, last_id: str | None) -> list[dict]:
     opts: list[dict] = []
     n = 0
+    beside, own = _layouts_for(pic)
     for sl in slides:
         if sl["pictures"]:
             continue
-        for layout in BESIDE:
+        for layout in beside:
             if _fits(sl["spec"], layout, lang):
                 n += 1
                 opts.append({"option": f"o{n}", "action": "beside_text", "slide_id": sl["id"], "layout": layout, "side": SIDE[layout]})
-    for layout in OWN:
+    for layout in own:
         n += 1
         opts.append({"option": f"o{n}", "action": "new_slide", "after_slide_id": last_id, "layout": layout, "side": SIDE[layout]})
     return opts
@@ -157,7 +169,9 @@ def _place_section(ctx: Context, rid: str, key: str, title: str, asset_ids: list
             w, h = (a.width or 0, a.height or 0)
             if not (w and h):
                 w, h = pic_code.size_of(data) or (0, 0)
-            pics.append({"asset_id": a.id, "caption": a.caption or "", "description": a.description or "", "role": a.role or "", "source": srcs.get(a.source_id, ""), "width": w, "height": h,
+            ch = pic_code.character(data)
+            needs = "any" if ch["kind"] == "photo" else {"low": "any", "medium": "large", "high": "full"}[ch["detail"]]
+            pics.append({"asset_id": a.id, "kind": ch["kind"], "detail": ch["detail"], "needs": needs, "caption": a.caption or "", "description": a.description or "", "role": a.role or "", "source": srcs.get(a.source_id, ""), "width": w, "height": h,
                          "aspect": round(w / h, 3) if w and h else 0.0, "pinned": a.user_choice == "use", "suggested_crop": pic_code.margin_crop(data), "image": thumbnail_data_url(data, 800) or ""})
         led = Ledger(s, rid, ver)
         allowed = allowed_numbers(approved, led.ev, led.calcs)

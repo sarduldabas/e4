@@ -7,6 +7,8 @@ from pptx import Presentation
 from app.core.slides import frames, qa
 from app.core.slides.render_frames import build_frames_pptx, keep_lines
 
+from app.core.slides.spec import normalise
+
 from .corpus import CORPUS, fill_groups
 
 COVER = {"kind": "title", "title": "Neue Lieferantenstrategie", "subtitle": "Sitzung 12.12.2026", "layout": "title", "blocks": []}
@@ -116,3 +118,69 @@ def test_a_summary_slide_never_repeats_itself_what_does_not_fit_goes_to_the_note
     slides = list(Presentation(io.BytesIO(out)).slides)
     assert len(slides) == len(plan["frames"])  # one slide per template slide: nothing was copied
     assert any("no room" in sl.notes_slide.notes_text_frame.text for sl in slides if sl.has_notes_slide)
+
+
+# ------------------------------------------------------------------------------------------------ a picture that cannot be read in its place
+def _png(kind: str) -> bytes:
+    from PIL import Image, ImageDraw
+
+    if kind == "gantt":  # a long, dense timeline: a hundred rows of writing and bars
+        im = Image.new("RGB", (2400, 1300), "white")
+        d = ImageDraw.Draw(im)
+        for r in range(65):
+            d.text((10, r * 19 + 4), f"Cell supplier variant row {r} LFP CN C2P", fill="black")
+            d.rectangle((900 + r * 15, r * 19 + 4, 1200 + r * 15, r * 19 + 14), fill=(60 + r * 3 % 150, 120, 200))
+        for x in range(900, 2400, 25):
+            d.line((x, 0, x, 1300), fill=(160, 160, 160))
+    else:  # four boxes, big shapes: readable even when small
+        im = Image.new("RGB", (900, 500), "white")
+        d = ImageDraw.Draw(im)
+        for i in range(3):
+            d.rectangle((40 + i * 280, 150, 270 + i * 280, 350), outline="black", width=6, fill=(200, 220, 255))
+    out = io.BytesIO()
+    im.save(out, "PNG")
+    return out.getvalue()
+
+
+def _with_picture_place(kind: str):
+    """A template slide whose second text place is a place for a picture, a short wide box, with `kind` of picture put into it."""
+    tpl = CORPUS["table-notes"]()
+    plan = frames.analyse(tpl)
+    f = next(x for x in plan["frames"] if x["role"] == "content" and any(r["kind"] == "text" for r in x["regions"]))
+    r = next(r for r in f["regions"] if r["kind"] == "text")
+    r["kind"] = "image"
+    r["box"] = [int(r["box"][0]), int(r["box"][1]), int(Presentation(io.BytesIO(tpl)).slide_width * 0.55), int(Presentation(io.BytesIO(tpl)).slide_height * 0.28)]
+    groups = fill_groups(plan)
+    groups[f["n"]] = [normalise({"layout": "image-full", "title": "Roadmap", "kind": "content", "blocks": [{"slot": "image", "type": "image", "asset_id": "a1", "caption": "Timeline 2024-2031 of the variants"}]}, "en")[0]]
+    deck = build_frames_pptx(tpl, groups, cover={"kind": "title", "title": "T", "subtitle": "S", "layout": "title", "blocks": []}, lang="en", plan=plan, images={"a1": _png(kind)})
+    return tpl, plan, f, deck
+
+
+def _pictures(deck: bytes):
+    out = []
+    for i, sl in enumerate(Presentation(io.BytesIO(deck)).slides):
+        for sh in sl.shapes:
+            if sh.shape_type == 13:
+                out.append((i, sh))
+    return out, Presentation(io.BytesIO(deck))
+
+
+def test_a_dense_timeline_in_a_short_box_gets_a_slide_of_its_own_as_large_as_the_slide_allows():
+    _, _, _, deck = _with_picture_place("gantt")
+    pics, prs = _pictures(deck)
+    assert len(pics) == 1
+    i, pic = pics[0]
+    assert pic.width >= 0.60 * prs.slide_width  # far wider than the 55%-wide, short place it came from
+    sl = prs.slides[i]
+    assert not any("Executive" in (s.text_frame.text if s.has_text_frame else "") for s in sl.shapes if False)
+    others = [s for j, s in enumerate(prs.slides) if j != i and any("Figure on the following slide" in (x.text_frame.text if x.has_text_frame else "") for x in s.shapes)]
+    assert others, "the place the picture came from says that the figure is on the following slide"
+    assert any("Timeline 2024-2031" in (x.text_frame.text if x.has_text_frame else "") for x in others[0].shapes)
+
+
+def test_a_simple_figure_stays_in_its_place_and_no_slide_is_added():
+    _, _, _, big = _with_picture_place("gantt")
+    _, _, _, small = _with_picture_place("boxes")
+    assert len(Presentation(io.BytesIO(small)).slides) < len(Presentation(io.BytesIO(big)).slides)
+    pics, _ = _pictures(small)
+    assert len(pics) == 1
